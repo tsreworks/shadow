@@ -93,8 +93,7 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--f
 .btn-danger{background:var(--danger);color:#fff;}
 .btn-sm{padding:6px 12px;font-size:0.8rem;}
 .error-msg{background:var(--danger-dim);border:1px solid rgba(229,57,53,0.3);color:#ff6b6b;padding:10px 14px;border-radius:8px;font-size:0.85rem;margin-bottom:1rem;display:none;}
-.demo-creds{margin-top:1.2rem;background:rgba(212,160,23,0.06);border:1px solid rgba(212,160,23,0.18);border-radius:8px;padding:12px;font-size:0.8rem;color:var(--text-muted);}
-.demo-creds strong{color:var(--accent);}
+
 
 /* ── APP SHELL ── */
 #appScreen{display:none;height:100vh;overflow:hidden;flex-direction:column;}
@@ -276,10 +275,6 @@ tr:hover td{background:rgba(255,255,255,0.02);}
       <button class="btn btn-primary" onclick="doLogin()">
         <i class="fas fa-right-to-bracket"></i> Se connecter
       </button>
-      <div class="demo-creds">
-        <strong>Superviseur :</strong> superviseur@securite.ci / super123<br>
-        <strong>Agent :</strong> kone@securite.ci / agent123
-      </div>
     </div>
   </div>
 </div>
@@ -675,7 +670,7 @@ async function loadDashboard() {
       <div class="tl-item">
         <div class="tl-dot" style="background:${p.statut==='a_l_heure'?'var(--accent)':p.statut==='retard'?'var(--warn)':'var(--danger)'}"></div>
         <div class="tl-main">${p.agent_nom}</div>
-        <div class="tl-sub">${p.site_nom} — ${typeLbl(p.type)}</div>
+        <div class="tl-sub">${p.site_nom} — ${typeLbl(p.type)}${p.ronde_nom ? ` <span style="color:var(--accent)"><i class="fas fa-route"></i> ${escapeHTML(p.ronde_nom)}</span>` : ''}${p.has_photo ? ` &middot; <a href="javascript:void(0)" onclick="viewProof('${p.id}')" style="color:var(--accent);white-space:nowrap;"><i class="fas fa-camera"></i> Voir preuve</a>` : ''}</div>
         <div class="tl-time">${fmtTime(p.timestamp)}</div>
       </div>`).join('');
     // Alertes résumé
