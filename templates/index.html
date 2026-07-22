@@ -104,6 +104,10 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--f
 .topbar-brand .shield{color:var(--accent);font-size:1.2rem;}
 .topbar-brand .brand-accent{color:var(--accent);}
 .topbar-right{display:flex;align-items:center;gap:12px;}
+.burger{display:none;background:none;border:none;color:var(--text);font-size:1.2rem;cursor:pointer;padding:6px 8px;margin-right:4px;border-radius:8px;}
+.burger:hover{background:rgba(212,160,23,0.08);color:var(--accent);}
+.sidebar-backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,0.55);backdrop-filter:blur(2px);z-index:90;}
+.sidebar-backdrop.open{display:block;}
 .user-pill{display:flex;align-items:center;gap:8px;background:var(--bg3);border:1px solid var(--border);border-radius:20px;padding:5px 12px 5px 6px;font-size:0.82rem;}
 .avatar-sm{width:28px;height:28px;border-radius:50%;background:var(--navy-mid);display:flex;align-items:center;justify-content:center;font-size:0.75rem;font-weight:600;color:var(--accent);}
 .badge-role{font-size:0.65rem;padding:2px 7px;border-radius:10px;font-weight:600;text-transform:uppercase;}
@@ -223,10 +227,29 @@ tr:hover td{background:rgba(255,255,255,0.02);}
 .loading{color:var(--text-muted);padding:1rem;text-align:center;}
 .mono{font-family:var(--mono);font-size:0.8rem;}
 .two-col{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
-@media(max-width:700px){
-  .sidebar{display:none;}
+@media(max-width:900px){
   .two-col{grid-template-columns:1fr;}
+}
+@media(max-width:700px){
+  .burger{display:inline-flex;align-items:center;justify-content:center;}
+  /* Sidebar en tiroir coulissant hors-champ, r\u00e9v\u00e9l\u00e9e par le burger. */
+  .sidebar{position:fixed;top:56px;left:0;bottom:0;width:78%;max-width:280px;z-index:95;
+    transform:translateX(-100%);transition:transform 0.25s ease;box-shadow:var(--shadow-soft);}
+  .sidebar.open{transform:translateX(0);}
+  .topbar{padding:0 0.9rem;}
+  .topbar-brand img{height:28px;}
   .stat-grid{grid-template-columns:repeat(2,1fr);}
+  .site-grid{grid-template-columns:1fr;}
+  .content{padding:1rem;}
+  .modal{padding:1.25rem;}
+  .modal-actions{flex-wrap:wrap;}
+  .modal-actions .btn{flex:1;justify-content:center;}
+  .user-pill #topName{display:none;}
+}
+@media(max-width:420px){
+  .brand-text{display:none;}
+  .stat-grid{grid-template-columns:1fr;}
+  .page-title{font-size:1.05rem;}
 }
 </style>
 </head>
@@ -264,9 +287,10 @@ tr:hover td{background:rgba(255,255,255,0.02);}
 <!-- ══════ APP ══════ -->
 <div id="appScreen" style="display:none;flex-direction:column;height:100vh;">
   <div class="topbar">
+    <button class="burger" id="burgerBtn" onclick="toggleSidebar()" aria-label="Menu"><i class="fas fa-bars"></i></button>
     <div class="topbar-brand">
       <img src="/static/logo.png" alt="Shadow Security">
-      <span>SHADOW <span class="brand-accent">SECURITY</span></span>
+      <span class="brand-text">SHADOW <span class="brand-accent">SECURITY</span></span>
     </div>
     <div class="topbar-right">
       <div class="alert-bell" onclick="showPage('alertes')" id="bellWrap">
@@ -283,6 +307,7 @@ tr:hover td{background:rgba(255,255,255,0.02);}
   </div>
 
   <div class="main-layout">
+    <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeSidebar()"></div>
     <aside class="sidebar" id="sidebar"></aside>
     <main class="content">
       <!-- DASHBOARD -->
@@ -587,7 +612,21 @@ function buildSidebar() {
   });
 }
 
+// ── Tiroir de navigation (mobile) ──
+function openSidebar() {
+  document.getElementById('sidebar').classList.add('open');
+  document.getElementById('sidebarBackdrop').classList.add('open');
+}
+function closeSidebar() {
+  document.getElementById('sidebar').classList.remove('open');
+  document.getElementById('sidebarBackdrop').classList.remove('open');
+}
+function toggleSidebar() {
+  document.getElementById('sidebar').classList.contains('open') ? closeSidebar() : openSidebar();
+}
+
 function showPage(id) {
+  closeSidebar();
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   const pg = document.getElementById('page-' + id);
