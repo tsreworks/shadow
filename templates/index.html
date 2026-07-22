@@ -359,8 +359,8 @@ tr:hover td{background:rgba(255,255,255,0.02);}
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Agent</th><th>Site</th><th>Type</th><th>Statut</th><th>GPS</th><th>Heure</th></tr></thead>
-              <tbody id="pointagesTable"><tr><td colspan="6" class="loading">Chargement…</td></tr></tbody>
+              <thead><tr><th>Agent</th><th>Site</th><th>Type</th><th>Statut</th><th>GPS</th><th>Preuve</th><th>Heure</th></tr></thead>
+              <tbody id="pointagesTable"><tr><td colspan="7" class="loading">Chargement…</td></tr></tbody>
             </table>
           </div>
         </div>
@@ -414,10 +414,30 @@ tr:hover td{background:rgba(255,255,255,0.02);}
         <div style="color:var(--text-muted);font-size:0.8rem;">Chargement…</div>
       </div>
     </div>
+    <div class="form-group">
+      <label style="display:flex;align-items:center;justify-content:space-between;">
+        <span><i class="fas fa-route" style="color:var(--accent)"></i> Rondes (points de passage)</span>
+        <button type="button" class="btn btn-outline btn-sm" style="width:auto;" onclick="addRondeRow()"><i class="fas fa-plus"></i> Ronde</button>
+      </label>
+      <div id="s_rondes" style="background:var(--bg3);border:1px solid var(--border-md);border-radius:8px;padding:8px;">
+        <div id="s_rondes_empty" style="color:var(--text-muted);font-size:0.8rem;">Aucune ronde — ajoutez des points de passage à contrôler.</div>
+      </div>
+      <div style="color:var(--text-muted);font-size:0.72rem;margin-top:4px;">Le QR Code de chaque ronde est téléchargeable après enregistrement. Délais en minutes par rapport au passage précédent (max&nbsp;=&nbsp;0 : illimité).</div>
+    </div>
     <div class="form-group" id="s_actif_wrap" style="display:none;"><label><input type="checkbox" id="s_actif"> Site actif</label></div>
     <div class="modal-actions">
       <button class="btn btn-outline" onclick="closeModal('siteModal')">Annuler</button>
       <button class="btn btn-primary" style="width:auto" onclick="submitSite()"><i class="fas fa-check"></i> <span id="siteSubmitLbl">Créer</span></button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="proofModal">
+  <div class="modal">
+    <div class="modal-title"><i class="fas fa-camera" style="color:var(--accent)"></i> Preuve photo</div>
+    <img id="proofImg" src="" alt="Preuve du pointage" style="width:100%;border-radius:8px;background:#000;">
+    <div class="modal-actions">
+      <button class="btn btn-primary" style="width:auto" onclick="closeModal('proofModal')">Fermer</button>
     </div>
   </div>
 </div>
@@ -736,6 +756,7 @@ function openSiteModal(siteId) {
     document.getElementById('s_fin').value = s.heure_fin;
     document.getElementById('s_actif').checked = !!s.actif;
     renderAgentsCheckboxes(s.agents_assignes || []);
+    renderRondes(s.rondes || []);
   } else {
     document.getElementById('s_nom').value = '';
     document.getElementById('s_adresse').value = '';
@@ -746,8 +767,64 @@ function openSiteModal(siteId) {
     document.getElementById('s_fin').value = '18:00';
     document.getElementById('s_actif').checked = true;
     renderAgentsCheckboxes([]);
+    renderRondes([]);
   }
   openModal('siteModal');
+}
+
+// ── RONDES (édition dynamique dans la modale site) ──
+function renderRondes(rondes) {
+  const box = document.getElementById('s_rondes');
+  box.innerHTML = '<div id="s_rondes_empty" style="color:var(--text-muted);font-size:0.8rem;">'
+    + 'Aucune ronde — ajoutez des points de passage à contrôler.</div>';
+  (rondes || []).slice().sort((a,b)=>(a.ordre||0)-(b.ordre||0)).forEach(r => addRondeRow(r));
+}
+
+function addRondeRow(r) {
+  const box = document.getElementById('s_rondes');
+  const empty = document.getElementById('s_rondes_empty');
+  if(empty) empty.remove();
+  r = r || {};
+  const row = document.createElement('div');
+  row.className = 's_ronde_row';
+  row.dataset.id = r.id || '';
+  row.style.cssText = 'border:1px solid var(--border-md);border-radius:8px;padding:8px;margin-bottom:8px;';
+  const qrBtn = r.id
+    ? `<button type="button" class="btn btn-outline btn-sm" style="width:auto;" onclick="downloadRondeQR('${r.id}')" title="Télécharger le QR de cette ronde"><i class="fas fa-qrcode"></i> QR</button>`
+    : `<span style="font-size:0.7rem;color:var(--text-muted);">QR dispo. après enregistrement</span>`;
+  row.innerHTML = `
+    <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;">
+      <input type="text" class="rd_nom" placeholder="Nom (ex: Point A — Entrepôt)" value="${escapeHTML(r.nom||'')}" style="flex:1;">
+      <button type="button" class="btn btn-outline btn-sm" style="width:auto;color:var(--danger);" onclick="this.closest('.s_ronde_row').remove()"><i class="fas fa-trash"></i></button>
+    </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+      <label style="font-size:0.72rem;color:var(--text-muted);">Ordre <input type="number" class="rd_ordre" min="1" value="${r.ordre||1}" style="width:56px;"></label>
+      <label style="font-size:0.72rem;color:var(--text-muted);">Délai min <input type="number" class="rd_min" min="0" value="${r.delai_min_minutes||0}" style="width:64px;"></label>
+      <label style="font-size:0.72rem;color:var(--text-muted);">Délai max <input type="number" class="rd_max" min="0" value="${r.delai_max_minutes||0}" style="width:64px;"></label>
+      ${qrBtn}
+    </div>`;
+  box.appendChild(row);
+}
+
+function collectRondes() {
+  return [...document.querySelectorAll('.s_ronde_row')].map((row, i) => {
+    const o = {
+      nom: row.querySelector('.rd_nom').value.trim(),
+      ordre: parseInt(row.querySelector('.rd_ordre').value, 10) || (i + 1),
+      delai_min_minutes: parseInt(row.querySelector('.rd_min').value, 10) || 0,
+      delai_max_minutes: parseInt(row.querySelector('.rd_max').value, 10) || 0,
+    };
+    if(row.dataset.id) o.id = row.dataset.id;
+    return o;
+  }).filter(r => r.nom);
+}
+
+async function downloadRondeQR(rondeId) {
+  try {
+    const resp = await fetch(`/api/rondes/${rondeId}/qrcode`, { headers: { Authorization: 'Bearer ' + TOKEN } });
+    if(!resp.ok) throw new Error('HTTP ' + resp.status);
+    triggerDownload(await resp.blob(), `QR_${rondeId}.png`);
+  } catch(e) { alert('Erreur téléchargement QR ronde: ' + e.message); }
 }
 
 async function renderAgentsCheckboxes(selected) {
@@ -775,7 +852,8 @@ async function submitSite() {
     rayon_metres: parseInt(document.getElementById('s_rayon').value, 10),
     heure_debut: document.getElementById('s_debut').value,
     heure_fin: document.getElementById('s_fin').value,
-    agents_assignes
+    agents_assignes,
+    rondes: collectRondes()
   };
   if(id) payload.actif = document.getElementById('s_actif').checked;
   try {
@@ -886,35 +964,62 @@ async function stopCameraScan() {
   }
 }
 
+// Capture une image fixe (data-URL JPEG) depuis le flux vidéo du scanner
+// html5-qrcode, qui insère un élément <video> dans #qrReader. Retourne null
+// si la caméra n'est pas encore prête.
+function captureFrameFromScanner() {
+  const video = document.querySelector('#qrReader video');
+  if(!video || !video.videoWidth) return null;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.82);
+  } catch(_) { return null; }
+}
+
 async function onQRDecoded(raw) {
-  let siteId = null;
+  let siteId = null, rondeToken = null;
   try {
     const obj = JSON.parse(raw);
     siteId = obj.site_id;
+    rondeToken = obj.ronde_token || null;
   } catch(_) { /* QR non JSON */ }
   if(!siteId) { showScanError('QR Code non reconnu'); return; }
+  // Ordre du pointage : 1) QR décodé, 2) capture photo de l'agent tant que la
+  // caméra est active, 3) arrêt caméra, 4) envoi (QR + photo + GPS).
+  const photo = captureFrameFromScanner();
   await stopCameraScan();
-  await submitPointage(siteId);
+  if(rondeToken && !photo) {
+    showScanError("Photo de preuve non capturée. Réessayez face à la caméra.");
+    return;
+  }
+  await submitPointage(siteId, { rondeToken, photo });
 }
 
 async function doManualPointage() {
   const siteId = document.getElementById('scanSiteSelect').value;
   if(!siteId) { alert('Sélectionnez un site dans la liste.'); return; }
-  await submitPointage(siteId);
+  await submitPointage(siteId, {});
 }
 
-async function submitPointage(siteId) {
+async function submitPointage(siteId, opts) {
+  opts = opts || {};
   if(!GPS_POS) { alert('GPS non disponible.'); return; }
   const ring = document.getElementById('scanRing');
   const resultEl = document.getElementById('scanResult');
   resultEl.className = 'scan-result'; resultEl.style.display = 'none';
   try {
-    const res = await api('/pointage', 'POST', {
+    const body = {
       site_id: siteId,
       type: document.getElementById('scanType').value,
       latitude: GPS_POS.lat,
       longitude: GPS_POS.lon
-    });
+    };
+    if(opts.rondeToken) body.ronde_token = opts.rondeToken;
+    if(opts.photo) body.photo = opts.photo;
+    const res = await api('/pointage', 'POST', body);
     ring.classList.remove('scanning');
     ring.classList.add('success-ring');
     setTimeout(() => ring.classList.remove('success-ring'), 3000);
@@ -925,9 +1030,11 @@ async function submitPointage(siteId) {
       </div>
       <div style="font-size:0.88rem;color:var(--text-muted);">
         <b style="color:var(--text)">${escapeHTML(res.pointage.site_nom)}</b> — ${typeLbl(res.pointage.type)}<br>
+        ${res.pointage.ronde_nom ? `<i class="fas fa-route" style="color:var(--accent)"></i> ${escapeHTML(res.pointage.ronde_nom)}<br>` : ''}
         <i class="fas fa-clock"></i> ${fmtTime(res.pointage.timestamp)}
         &nbsp;|&nbsp;
         <i class="fas fa-location-dot"></i> ${res.gps.distance_metres}m du site
+        ${res.pointage.has_photo ? `<br><span style="color:var(--accent)"><i class="fas fa-camera"></i> Preuve photo enregistrée</span>` : ''}
         ${res.pointage.statut==='retard' ? `<br><span style="color:var(--warn)"><i class="fas fa-triangle-exclamation"></i> Retard de ${res.pointage.retard_minutes} min</span>` : ''}
       </div>`;
     loadMyPointages();
@@ -962,24 +1069,40 @@ async function loadPointages() {
   try {
     const list = await api('/pointages?date=' + date);
     const tbody = document.getElementById('pointagesTable');
-    if(!list.length) { tbody.innerHTML = '<tr><td colspan="6" class="empty">Aucun pointage</td></tr>'; return; }
+    if(!list.length) { tbody.innerHTML = '<tr><td colspan="7" class="empty">Aucun pointage</td></tr>'; return; }
     tbody.innerHTML = list.map(p => `
       <tr>
-        <td><b>${p.agent_nom}</b><br><span class="mono" style="color:var(--text-muted)">${p.agent_id}</span></td>
-        <td>${p.site_nom}</td>
+        <td><b>${escapeHTML(p.agent_nom)}</b><br><span class="mono" style="color:var(--text-muted)">${p.agent_id}</span></td>
+        <td>${escapeHTML(p.site_nom)}${p.ronde_nom ? `<br><span style="font-size:0.72rem;color:var(--accent)"><i class="fas fa-route"></i> ${escapeHTML(p.ronde_nom)}</span>` : ''}</td>
         <td><span class="badge badge-accent">${typeLbl(p.type)}</span></td>
         <td><span class="badge ${p.statut==='retard'?'badge-warn':p.statut==='absent'?'badge-red':'badge-green'}">${statutLbl(p.statut)}</span></td>
         <td><span style="font-size:0.78rem;color:var(--text-muted)">${p.distance_metres}m</span></td>
+        <td>${p.has_photo ? `<button class="btn btn-outline btn-sm" style="width:auto;" onclick="viewProof('${p.id}')"><i class="fas fa-camera"></i> Voir</button>` : '<span style="color:var(--text-dim);font-size:0.78rem;">—</span>'}</td>
         <td class="mono">${fmtTime(p.timestamp)}</td>
       </tr>`).join('');
   } catch(e) {}
 }
 document.getElementById('filterDate') && document.getElementById('filterDate').addEventListener('change', loadPointages);
 
+// Ouvre la preuve photo d'un pointage dans la modale dédiée (l'endpoint exige
+// le token JWT, on récupère donc l'image en blob plutôt qu'un <img src> direct).
+async function viewProof(pointageId) {
+  try {
+    const resp = await fetch(`/api/pointages/${pointageId}/photo`, { headers: { Authorization: 'Bearer ' + TOKEN } });
+    if(!resp.ok) throw new Error('HTTP ' + resp.status);
+    const url = URL.createObjectURL(await resp.blob());
+    document.getElementById('proofImg').src = url;
+    openModal('proofModal');
+  } catch(e) { alert('Impossible de charger la preuve: ' + e.message); }
+}
+
 function exportCSV() {
   const rows = [['Agent','Site','Type','Statut','Distance','Heure']];
   document.querySelectorAll('#pointagesTable tr').forEach(tr => {
-    const cells = [...tr.querySelectorAll('td')].map(td => td.textContent.trim().replace(/\n+/g,' '));
+    // On exclut la colonne « Preuve » (index 5) : c'est un bouton, pas une donnée.
+    const cells = [...tr.querySelectorAll('td')]
+      .filter((_, i) => i !== 5)
+      .map(td => td.textContent.trim().replace(/\n+/g,' '));
     if(cells.length) rows.push(cells);
   });
   const csv = rows.map(r => r.join(';')).join('\n');
