@@ -15,6 +15,8 @@ os.environ['SECUREPRESENCE_SECRET_KEY'] = 'test-key-deterministic-do-not-use-pro
 os.environ['SECUREPRESENCE_DB_URI'] = 'sqlite:///' + _TMP_DB.name
 os.environ['SECUREPRESENCE_LOGIN_RATE'] = '5'
 os.environ['SECUREPRESENCE_LOGIN_WINDOW'] = '60'
+# Injecte les données de démonstration (agents/sites) attendues par les tests.
+os.environ['SECUREPRESENCE_SEED_DEMO'] = '1'
 
 # Permet `import app` depuis tests/
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))

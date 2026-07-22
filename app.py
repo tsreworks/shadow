@@ -54,6 +54,29 @@ app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 _allowed_origins = os.environ.get('SECUREPRESENCE_CORS_ORIGINS', '*')
 CORS(app, resources={r"/api/*": {"origins": _allowed_origins}})
 
+# ─────────────── COMPTE ADMIN & SMTP ───────────────
+# Compte administrateur permanent (rôle superviseur). Modifiable via variables
+# d'environnement ; les valeurs par défaut correspondent au compte de production.
+ADMIN_EMAIL = os.environ.get('SECUREPRESENCE_ADMIN_EMAIL', 'admin@shadowguard-ci.com').strip().lower()
+ADMIN_PASSWORD = os.environ.get('SECUREPRESENCE_ADMIN_PASSWORD', 'Shadow@2026#')
+ADMIN_NOM = os.environ.get('SECUREPRESENCE_ADMIN_NOM', 'Administrateur')
+
+# Serveur SMTP sortant (o2switch — SSL implicite sur le port 465 par défaut).
+# Identifiants par défaut alignés sur le compte admin ; surchargeables via env.
+SMTP_HOST = os.environ.get('SECUREPRESENCE_SMTP_HOST', 'cygne.o2switch.net')
+SMTP_PORT = int(os.environ.get('SECUREPRESENCE_SMTP_PORT', '465'))
+SMTP_USER = os.environ.get('SECUREPRESENCE_SMTP_USER', ADMIN_EMAIL)
+SMTP_PASSWORD = os.environ.get('SECUREPRESENCE_SMTP_PASSWORD', ADMIN_PASSWORD)
+SMTP_FROM = os.environ.get('SECUREPRESENCE_SMTP_FROM', SMTP_USER)
+# Destinataire des alertes (par défaut l'admin). Vide = envoi d'e-mail désactivé.
+ALERT_EMAIL_TO = os.environ.get('SECUREPRESENCE_ALERT_EMAIL_TO', ADMIN_EMAIL).strip()
+# Interrupteur global : on n'envoie des e-mails que si explicitement activé.
+SMTP_ENABLED = os.environ.get('SECUREPRESENCE_SMTP_ENABLED', '0') == '1'
+# Injecte des données de démonstration (agents/sites/pointages) uniquement quand
+# demandé — utilisé par la suite de tests. En production la base ne contient que
+# le compte admin, les agents étant ajoutés manuellement.
+SEED_DEMO_DATA = os.environ.get('SECUREPRESENCE_SEED_DEMO', '0') == '1'
+
 db = SQLAlchemy(app)
 _resource_signer = URLSafeTimedSerializer(app.config['SECRET_KEY'], salt='securepresence-resource')
 
@@ -256,13 +279,44 @@ def generate_strong_password(length=12):
     """Mot de passe URL-safe cryptographiquement sûr."""
     return secrets.token_urlsafe(length)[:length]
 
+def send_email(sujet, corps, destinataire=None):
+    """Envoie un e-mail via le serveur SMTP configuré (SSL sur le port 465).
+
+    N'échoue jamais bruyamment : si SMTP est désactivé ou en erreur, on journalise
+    simplement — l'envoi d'alertes ne doit pas bloquer le pointage.
+    """
+    dest = (destinataire or ALERT_EMAIL_TO or '').strip()
+    if not SMTP_ENABLED or not dest or not SMTP_HOST:
+        return False
+    try:
+        import smtplib
+        from email.mime.text import MIMEText
+        msg = MIMEText(corps, 'plain', 'utf-8')
+        msg['Subject'] = sujet
+        msg['From'] = SMTP_FROM
+        msg['To'] = dest
+        if SMTP_PORT == 465:
+            server = smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=10)
+        else:
+            server = smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=10)
+            server.starttls()
+        with server:
+            if SMTP_USER:
+                server.login(SMTP_USER, SMTP_PASSWORD)
+            server.sendmail(SMTP_FROM, [dest], msg.as_string())
+        return True
+    except Exception as e:  # pragma: no cover - dépend du réseau/serveur SMTP
+        print(f"[SMTP] Échec d'envoi de l'e-mail: {e}")
+        return False
+
 def creer_alerte(type_alerte, agent_id, site_id, message):
     a = Alerte(id=uuid.uuid4().hex[:16], type=type_alerte, agent_id=agent_id,
                site_id=site_id, message=message,
                timestamp=datetime.now(timezone.utc), lue=False)
     db.session.add(a)
-    # En prod: envoyer SMS via Twilio / email via SendGrid
     print(f"[ALERTE] {type_alerte}: {message}")
+    # Notification e-mail de l'alerte (best-effort, ne bloque pas le pointage).
+    send_email(f"[Shadow Security] Alerte : {type_alerte}", message)
     return a
 
 def _decode_jwt(token):
@@ -1038,9 +1092,47 @@ def _migrate_schema():
             if col not in existing:
                 conn.execute(text(ddl))
 
+def _ensure_admin_account():
+    """Garantit l'existence du compte administrateur permanent (rôle superviseur)."""
+    admin = User.query.filter_by(email=ADMIN_EMAIL).first()
+    if admin:
+        # Réaligne le compte existant sur la configuration (mot de passe, rôle, état).
+        admin.role = 'superviseur'
+        admin.actif = True
+        admin.password_hash = generate_password_hash(ADMIN_PASSWORD)
+        db.session.commit()
+        return
+    db.session.add(User(id='ADMIN001', nom=ADMIN_NOM, email=ADMIN_EMAIL,
+                        password_hash=generate_password_hash(ADMIN_PASSWORD),
+                        role='superviseur', telephone='', actif=True))
+    db.session.commit()
+
+def _clear_agents():
+    """Vide la table des agents : les agents seront ajoutés manuellement.
+
+    Ne s'exécute pas en mode démo (tests) afin de préserver les données de
+    démonstration attendues par la suite de tests."""
+    if SEED_DEMO_DATA:
+        return
+    agents = User.query.filter_by(role='agent').all()
+    if not agents:
+        return
+    for ag in agents:
+        db.session.delete(ag)
+    db.session.commit()
+    print(f"🧹 {len(agents)} agent(s) supprimé(s) — ajout manuel attendu")
+
 def _init_demo_data():
-    """Crée le superviseur de démo et des agents si la base est vide."""
-    if User.query.count():
+    """Initialise la base : compte admin permanent, puis données de démo si activées.
+
+    En production (défaut) la base ne contient que le compte administrateur et
+    aucun agent. Les données de démonstration ne sont injectées que lorsque
+    SECUREPRESENCE_SEED_DEMO=1 (utilisé par la suite de tests)."""
+    _ensure_admin_account()
+    _clear_agents()
+    if not SEED_DEMO_DATA:
+        return
+    if User.query.filter(User.role == 'agent').count():
         return
     demo_users = [
         ("SUP001", "Kouassi Jean-Pierre", "superviseur@securite.ci", "super123", "superviseur", "+22507000001"),
@@ -1050,6 +1142,8 @@ def _init_demo_data():
         ("AGT004", "Ouédraogo Fatou",     "ouedraogo@securite.ci",    "agent123", "agent",       "+22507000005"),
     ]
     for uid, nom, email, pwd, role, tel in demo_users:
+        if User.query.filter_by(email=email).first():
+            continue
         db.session.add(User(id=uid, nom=nom, email=email,
                             password_hash=generate_password_hash(pwd),
                             role=role, telephone=tel, actif=True))
@@ -1063,6 +1157,8 @@ def _init_demo_data():
     ]
     db.session.flush()
     for sid, nom, adr, lat, lon, ray, hd, hf, agents_ids in demo_sites:
+        if db.session.get(Site, sid):
+            continue
         site = Site(id=sid, nom=nom, adresse=adr, latitude=lat, longitude=lon,
                     rayon_metres=ray, actif=True, heure_debut=hd, heure_fin=hf)
         db.session.add(site)
@@ -1211,8 +1307,9 @@ with app.app_context():
 if __name__ == '__main__':
     debug_mode = os.environ.get('SECUREPRESENCE_DEBUG', '0') == '1'
     print("\n✅ Shadow Security démarré sur http://localhost:5000")
-    print("   Superviseur : superviseur@securite.ci / super123")
-    print("   Agent test  : kone@securite.ci / agent123")
+    print(f"   Admin : {ADMIN_EMAIL}")
+    if SEED_DEMO_DATA:
+        print("   (données de démonstration actives — SECUREPRESENCE_SEED_DEMO=1)")
     if not debug_mode:
         print("   (mode debug désactivé — exporter SECUREPRESENCE_DEBUG=1 pour l'activer)\n")
     else:
