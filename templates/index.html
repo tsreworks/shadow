@@ -1,0 +1,1152 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Shadow Security — Contrôle de présence</title>
+<link rel="icon" type="image/png" href="/static/logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+<script>
+// Chargement de html5-qrcode avec fallback automatique si le CDN principal
+// échoue (timeout réseau, extension navigateur bloquante, CDN HS, etc.).
+window.QR_LIB_STATUS = { loaded: false, lastError: null };
+(function loadQRLib() {
+  const sources = [
+    'https://unpkg.com/html5-qrcode@2.3.10/html5-qrcode.min.js',
+    'https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.10/html5-qrcode.min.js',
+  ];
+  function tryLoad(i) {
+    if (i >= sources.length) {
+      window.QR_LIB_STATUS.lastError = 'Tous les CDN ont échoué';
+      return;
+    }
+    const s = document.createElement('script');
+    s.src = sources[i];
+    s.async = false;
+    s.onload = () => { window.QR_LIB_STATUS.loaded = true; };
+    s.onerror = () => {
+      window.QR_LIB_STATUS.lastError = 'Échec chargement ' + sources[i];
+      tryLoad(i + 1);
+    };
+    document.head.appendChild(s);
+  }
+  tryLoad(0);
+})();
+</script>
+<style>
+/* ── Charte Shadow Security : noir anthracite + or ── */
+:root {
+  --navy: #1a1a1a;
+  --navy-mid: #242424;
+  --navy-light: #2f2f2f;
+  --accent: #d4a017;
+  --accent-hi: #e6b525;
+  --accent-dim: rgba(212,160,23,0.15);
+  --accent-glow: rgba(212,160,23,0.35);
+  --gold: #d4a017;
+  --danger: #e53935;
+  --danger-dim: rgba(229,57,53,0.12);
+  --warn: #fb8c00;
+  --warn-dim: rgba(251,140,0,0.12);
+  --success: #43a047;
+  --success-dim: rgba(67,160,71,0.12);
+  --bg: #050505;
+  --bg2: #111111;
+  --bg3: #1a1a1a;
+  --border: rgba(212,160,23,0.08);
+  --border-md: rgba(212,160,23,0.22);
+  --text: #ededed;
+  --text-muted: #8a8a8a;
+  --text-dim: #555555;
+  --card-r: 12px;
+  --shadow-soft: 0 4px 16px rgba(0,0,0,0.5);
+  --shadow-gold: 0 0 0 1px rgba(212,160,23,0.15), 0 8px 24px rgba(212,160,23,0.08);
+  --font: 'Sora', sans-serif;
+  --mono: 'JetBrains Mono', monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0;}
+html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--font);font-size:14px;}
+
+/* ── LOGIN ── */
+#loginScreen{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:1rem;
+  background:radial-gradient(ellipse at 30% 20%, rgba(212,160,23,0.10) 0%, transparent 60%),
+             radial-gradient(ellipse at 70% 80%, rgba(212,160,23,0.06) 0%, transparent 60%), var(--bg);}
+.login-box{width:100%;max-width:400px;}
+.login-logo{text-align:center;margin-bottom:2rem;}
+.login-logo img{display:block;width:140px;height:auto;margin:0 auto 0.75rem;filter:drop-shadow(0 0 14px var(--accent-glow));}
+.login-logo .shield{font-size:3rem;color:var(--accent);display:block;margin-bottom:0.5rem;}
+.login-logo h1{font-size:1.7rem;font-weight:700;color:var(--text);letter-spacing:0.04em;}
+.login-logo h1 .brand-accent{color:var(--accent);}
+.login-logo p{color:var(--text-muted);font-size:0.85rem;margin-top:0.25rem;letter-spacing:0.02em;}
+.login-card{background:var(--bg2);border:1px solid var(--border-md);border-radius:var(--card-r);padding:2rem;box-shadow:var(--shadow-gold);}
+.form-group{margin-bottom:1.2rem;}
+.form-group label{display:block;font-size:0.78rem;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:6px;}
+.form-group input,.form-group select{width:100%;background:var(--bg3);border:1px solid var(--border-md);border-radius:8px;padding:10px 14px;color:var(--text);font-family:var(--font);font-size:0.9rem;outline:none;transition:border 0.2s, box-shadow 0.2s;}
+.form-group input:focus,.form-group select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-dim);}
+.btn{display:inline-flex;align-items:center;gap:7px;padding:10px 18px;border:none;border-radius:8px;font-family:var(--font);font-size:0.88rem;font-weight:600;cursor:pointer;transition:all 0.15s;}
+.btn-primary{background:var(--accent);color:#0a0a0a;width:100%;justify-content:center;font-size:1rem;padding:12px;box-shadow:0 4px 14px rgba(212,160,23,0.25);}
+.btn-primary:hover{background:var(--accent-hi);transform:translateY(-1px);box-shadow:0 6px 18px rgba(212,160,23,0.4);}
+.btn-outline{background:transparent;border:1px solid var(--border-md);color:var(--text);}
+.btn-outline:hover{background:rgba(212,160,23,0.06);border-color:var(--accent);color:var(--accent);}
+.btn-danger{background:var(--danger);color:#fff;}
+.btn-sm{padding:6px 12px;font-size:0.8rem;}
+.error-msg{background:var(--danger-dim);border:1px solid rgba(229,57,53,0.3);color:#ff6b6b;padding:10px 14px;border-radius:8px;font-size:0.85rem;margin-bottom:1rem;display:none;}
+.demo-creds{margin-top:1.2rem;background:rgba(212,160,23,0.06);border:1px solid rgba(212,160,23,0.18);border-radius:8px;padding:12px;font-size:0.8rem;color:var(--text-muted);}
+.demo-creds strong{color:var(--accent);}
+
+/* ── APP SHELL ── */
+#appScreen{display:none;height:100vh;overflow:hidden;flex-direction:column;}
+.topbar{background:var(--bg2);border-bottom:1px solid var(--border-md);padding:0 1.5rem;height:56px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0;box-shadow:var(--shadow-soft);}
+.topbar-brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:1rem;letter-spacing:0.03em;}
+.topbar-brand img{height:32px;width:auto;display:block;}
+.topbar-brand .shield{color:var(--accent);font-size:1.2rem;}
+.topbar-brand .brand-accent{color:var(--accent);}
+.topbar-right{display:flex;align-items:center;gap:12px;}
+.user-pill{display:flex;align-items:center;gap:8px;background:var(--bg3);border:1px solid var(--border);border-radius:20px;padding:5px 12px 5px 6px;font-size:0.82rem;}
+.avatar-sm{width:28px;height:28px;border-radius:50%;background:var(--navy-mid);display:flex;align-items:center;justify-content:center;font-size:0.75rem;font-weight:600;color:var(--accent);}
+.badge-role{font-size:0.65rem;padding:2px 7px;border-radius:10px;font-weight:600;text-transform:uppercase;}
+.badge-sup{background:rgba(212,160,23,0.18);color:var(--gold);}
+.badge-agt{background:var(--accent-dim);color:var(--accent);}
+.alert-bell{position:relative;cursor:pointer;padding:6px;}
+.alert-count{position:absolute;top:0;right:0;background:var(--danger);color:#fff;font-size:0.6rem;font-weight:700;border-radius:50%;width:16px;height:16px;display:flex;align-items:center;justify-content:center;display:none;}
+
+.main-layout{display:flex;flex:1;overflow:hidden;}
+.sidebar{width:220px;background:var(--bg2);border-right:1px solid var(--border-md);padding:0.75rem 0.75rem 1rem;display:flex;flex-direction:column;gap:4px;flex-shrink:0;overflow-y:auto;}
+.sidebar-logo{display:flex;align-items:center;justify-content:center;padding:0.75rem 0.5rem 1rem;border-bottom:1px solid var(--border);margin-bottom:0.75rem;}
+.sidebar-logo img{height:54px;width:auto;filter:drop-shadow(0 0 8px var(--accent-glow));}
+.nav-item{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:8px;cursor:pointer;color:var(--text-muted);font-size:0.88rem;font-weight:500;transition:all 0.15s;border:1px solid transparent;background:none;width:100%;text-align:left;}
+.nav-item:hover{background:rgba(212,160,23,0.06);color:var(--text);}
+.nav-item.active{background:rgba(212,160,23,0.10);color:var(--accent);border:1px solid var(--border-md);box-shadow:inset 3px 0 0 var(--accent);}
+.nav-item i{width:18px;text-align:center;}
+.nav-sep{height:1px;background:var(--border);margin:8px 0;}
+.nav-label{font-size:0.68rem;font-weight:700;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.08em;padding:4px 12px;}
+
+.content{flex:1;overflow-y:auto;padding:1.5rem;}
+.page{display:none;}
+.page.active{display:block;}
+
+/* ── CARDS & STATS ── */
+.page-title{font-size:1.2rem;font-weight:700;margin-bottom:1.5rem;display:flex;align-items:center;gap:10px;}
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:1.5rem;}
+.stat-card{background:var(--bg2);border:1px solid var(--border);border-radius:var(--card-r);padding:1.2rem;}
+.stat-num{font-size:2rem;font-weight:700;line-height:1;}
+.stat-lbl{font-size:0.75rem;color:var(--text-muted);margin-top:4px;font-weight:500;}
+.stat-icon{font-size:1.2rem;margin-bottom:8px;}
+.stat-green .stat-num{color:var(--accent);}
+.stat-red .stat-num{color:var(--danger);}
+.stat-warn .stat-num{color:var(--warn);}
+.stat-blue .stat-num{color:#5b9cf6;}
+
+.card{background:var(--bg2);border:1px solid var(--border);border-radius:var(--card-r);padding:1.25rem;margin-bottom:1rem;}
+.card-title{font-size:0.85rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:1rem;}
+.table-wrap{overflow-x:auto;}
+table{width:100%;border-collapse:collapse;}
+th{font-size:0.72rem;font-weight:700;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.06em;padding:8px 12px;text-align:left;border-bottom:1px solid var(--border);}
+td{padding:10px 12px;border-bottom:1px solid var(--border);font-size:0.88rem;color:var(--text);}
+tr:last-child td{border-bottom:none;}
+tr:hover td{background:rgba(255,255,255,0.02);}
+
+/* ── BADGES ── */
+.badge{display:inline-flex;align-items:center;gap:4px;font-size:0.72rem;font-weight:600;padding:3px 9px;border-radius:10px;}
+.badge-green{background:var(--success-dim);color:#69d46f;}
+.badge-red{background:var(--danger-dim);color:#f77;}
+.badge-warn{background:var(--warn-dim);color:var(--warn);}
+.badge-blue{background:rgba(91,156,246,0.15);color:#8ab4f8;}
+.badge-accent{background:var(--accent-dim);color:var(--accent);}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;}
+.dot-green{background:var(--success);}
+.dot-red{background:var(--danger);}
+.dot-warn{background:var(--warn);}
+
+/* ── SCAN PAGE ── */
+.scan-hero{text-align:center;padding:2rem 1rem;}
+.scan-ring{width:180px;height:180px;border-radius:50%;border:3px solid var(--border-md);margin:0 auto 1.5rem;display:flex;align-items:center;justify-content:center;position:relative;cursor:pointer;transition:all 0.2s;}
+.scan-ring::before{content:'';position:absolute;inset:8px;border-radius:50%;border:2px dashed var(--text-dim);animation:spin 8s linear infinite;}
+.scan-ring.scanning::before{border-color:var(--accent);animation:spin 1.5s linear infinite;}
+.scan-ring.success-ring{border-color:var(--accent);}
+.scan-ring .fa-qrcode{font-size:3.5rem;color:var(--text-muted);}
+.scan-ring.scanning .fa-qrcode{color:var(--accent);}
+@keyframes spin{to{transform:rotate(360deg);}}
+.gps-status{display:inline-flex;align-items:center;gap:7px;padding:8px 16px;border-radius:20px;font-size:0.82rem;font-weight:600;margin-bottom:1rem;}
+.gps-ok{background:var(--success-dim);color:#69d46f;}
+.gps-warn{background:var(--warn-dim);color:var(--warn);}
+.gps-err{background:var(--danger-dim);color:#f77;}
+.scan-result{background:var(--bg2);border:1px solid var(--border-md);border-radius:var(--card-r);padding:1.5rem;margin-top:1.5rem;text-align:left;display:none;}
+.scan-result.show{display:block;}
+.scan-ok{border-color:rgba(212,160,23,0.4);background:rgba(212,160,23,0.05);}
+.scan-fail{border-color:rgba(229,57,53,0.4);background:rgba(229,57,53,0.05);}
+
+/* ── SITES ── */
+.site-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;}
+.site-card{background:var(--bg2);border:1px solid var(--border);border-radius:var(--card-r);padding:1.25rem;transition:border 0.2s;}
+.site-card:hover{border-color:var(--border-md);}
+.site-card-header{display:flex;align-items:center;gap:10px;margin-bottom:12px;}
+.site-icon{width:40px;height:40px;border-radius:10px;background:rgba(212,160,23,0.18);color:var(--accent);display:flex;align-items:center;justify-content:center;font-size:1.2rem;}
+.site-name{font-weight:700;font-size:0.95rem;}
+.site-addr{font-size:0.78rem;color:var(--text-muted);}
+.qr-preview{background:#fff;border-radius:8px;padding:6px;display:inline-block;margin:10px 0;}
+.qr-preview img{display:block;width:90px;height:90px;}
+.site-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px;}
+
+/* ── ALERTS ── */
+.alert-item{display:flex;gap:12px;align-items:flex-start;padding:12px;border-radius:8px;margin-bottom:8px;border:1px solid var(--border);}
+.alert-icon{width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:0.9rem;}
+.alert-gps .alert-icon{background:var(--danger-dim);color:var(--danger);}
+.alert-retard .alert-icon{background:var(--warn-dim);color:var(--warn);}
+.alert-absence .alert-icon{background:rgba(229,57,53,0.2);color:#f77;}
+.alert-unread{background:rgba(255,255,255,0.02);}
+.alert-text{flex:1;}
+.alert-msg{font-size:0.88rem;font-weight:500;}
+.alert-time{font-size:0.75rem;color:var(--text-muted);margin-top:2px;}
+
+/* ── TIMELINE ── */
+.timeline{position:relative;padding-left:24px;}
+.timeline::before{content:'';position:absolute;left:7px;top:0;bottom:0;width:1px;background:var(--border);}
+.tl-item{position:relative;padding-bottom:16px;}
+.tl-dot{position:absolute;left:-24px;top:4px;width:14px;height:14px;border-radius:50%;border:2px solid var(--bg2);}
+.tl-main{font-size:0.88rem;font-weight:600;}
+.tl-sub{font-size:0.78rem;color:var(--text-muted);margin-top:1px;}
+.tl-time{font-size:0.72rem;color:var(--text-dim);font-family:var(--mono);margin-top:2px;}
+
+/* ── MODAL ── */
+.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.6);backdrop-filter:blur(4px);z-index:100;display:none;align-items:center;justify-content:center;padding:1rem;}
+.modal-overlay.open{display:flex;}
+.modal{background:var(--bg2);border:1px solid var(--border-md);border-radius:16px;padding:1.75rem;width:100%;max-width:480px;max-height:90vh;overflow-y:auto;}
+.modal-title{font-size:1.1rem;font-weight:700;margin-bottom:1.5rem;display:flex;align-items:center;gap:8px;}
+.modal-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:1.5rem;}
+
+/* ── MISC ── */
+.empty{text-align:center;padding:2.5rem;color:var(--text-muted);}
+.empty i{font-size:2.5rem;display:block;margin-bottom:8px;opacity:0.4;}
+.loading{color:var(--text-muted);padding:1rem;text-align:center;}
+.mono{font-family:var(--mono);font-size:0.8rem;}
+.two-col{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+@media(max-width:700px){
+  .sidebar{display:none;}
+  .two-col{grid-template-columns:1fr;}
+  .stat-grid{grid-template-columns:repeat(2,1fr);}
+}
+</style>
+</head>
+<body>
+
+<!-- ══════ LOGIN ══════ -->
+<div id="loginScreen">
+  <div class="login-box">
+    <div class="login-logo">
+      <img src="/static/logo.png" alt="Shadow Security">
+      <h1>SHADOW <span class="brand-accent">SECURITY</span></h1>
+      <p>Contrôle de présence — Agents de sécurité</p>
+    </div>
+    <div class="login-card">
+      <div class="error-msg" id="loginError"></div>
+      <div class="form-group">
+        <label>Adresse email</label>
+        <input type="email" id="loginEmail" placeholder="email@securite.ci" autocomplete="username">
+      </div>
+      <div class="form-group">
+        <label>Mot de passe</label>
+        <input type="password" id="loginPassword" placeholder="••••••••" autocomplete="current-password">
+      </div>
+      <button class="btn btn-primary" onclick="doLogin()">
+        <i class="fas fa-right-to-bracket"></i> Se connecter
+      </button>
+      <div class="demo-creds">
+        <strong>Superviseur :</strong> superviseur@securite.ci / super123<br>
+        <strong>Agent :</strong> kone@securite.ci / agent123
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════ APP ══════ -->
+<div id="appScreen" style="display:none;flex-direction:column;height:100vh;">
+  <div class="topbar">
+    <div class="topbar-brand">
+      <img src="/static/logo.png" alt="Shadow Security">
+      <span>SHADOW <span class="brand-accent">SECURITY</span></span>
+    </div>
+    <div class="topbar-right">
+      <div class="alert-bell" onclick="showPage('alertes')" id="bellWrap">
+        <i class="fas fa-bell" style="color:var(--text-muted);font-size:1rem;"></i>
+        <span class="alert-count" id="alertCount"></span>
+      </div>
+      <div class="user-pill">
+        <div class="avatar-sm" id="topAvatar">?</div>
+        <span id="topName">—</span>
+        <span class="badge-role" id="topRole"></span>
+      </div>
+      <button class="btn btn-outline btn-sm" onclick="doLogout()"><i class="fas fa-right-from-bracket"></i></button>
+    </div>
+  </div>
+
+  <div class="main-layout">
+    <aside class="sidebar" id="sidebar"></aside>
+    <main class="content">
+      <!-- DASHBOARD -->
+      <div class="page active" id="page-dashboard">
+        <div class="page-title"><i class="fas fa-chart-line" style="color:var(--accent)"></i> Tableau de bord</div>
+        <div class="stat-grid" id="dashStats"></div>
+        <div class="two-col">
+          <div class="card">
+            <div class="card-title">Activité récente</div>
+            <div class="timeline" id="dashTimeline"><div class="loading">Chargement…</div></div>
+          </div>
+          <div class="card">
+            <div class="card-title">Alertes actives</div>
+            <div id="dashAlertes"><div class="loading">Chargement…</div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SITES -->
+      <div class="page" id="page-sites">
+        <div class="page-title" style="justify-content:space-between;">
+          <span><i class="fas fa-map-location-dot" style="color:var(--accent)"></i> Sites de mission</span>
+          <button class="btn btn-primary btn-sm" id="btnAddSite" onclick="openSiteModal()">
+            <i class="fas fa-plus"></i> Ajouter
+          </button>
+        </div>
+        <div class="site-grid" id="siteGrid"><div class="loading">Chargement…</div></div>
+      </div>
+
+      <!-- POINTAGE AGENT -->
+      <div class="page" id="page-scan">
+        <div class="page-title"><i class="fas fa-qrcode" style="color:var(--accent)"></i> Pointage</div>
+        <div class="card" style="max-width:480px;margin:0 auto;">
+          <div class="scan-hero">
+            <div id="gpsStatus" class="gps-status gps-warn"><i class="fas fa-location-dot"></i> Localisation en attente…</div>
+            <div id="qrReader" style="width:100%;max-width:340px;margin:0 auto 0.75rem;display:none;border-radius:12px;overflow:hidden;background:#000;"></div>
+            <div class="scan-ring" id="scanRing" onclick="startCameraScan()">
+              <i class="fas fa-qrcode"></i>
+            </div>
+            <p style="color:var(--text-muted);font-size:0.85rem;margin-bottom:1rem;">Appuyez pour scanner le QR Code du site avec la caméra</p>
+            <div class="form-group">
+              <label>Type de pointage</label>
+              <select id="scanType">
+                <option value="arrivee">Arrivée — Prise de poste</option>
+                <option value="ronde">Ronde intermédiaire</option>
+                <option value="depart">Départ — Fin de service</option>
+              </select>
+            </div>
+            <details style="margin-top:0.5rem;">
+              <summary style="cursor:pointer;color:var(--text-muted);font-size:0.8rem;">Saisie manuelle de secours</summary>
+              <div class="form-group" style="margin-top:0.5rem;">
+                <label>Site (si la caméra est indisponible)</label>
+                <select id="scanSiteSelect"><option value="">— Choisir le site —</option></select>
+                <button class="btn btn-outline btn-sm" style="margin-top:6px;width:100%;" onclick="doManualPointage()"><i class="fas fa-paper-plane"></i> Pointer ce site</button>
+              </div>
+            </details>
+          </div>
+          <div class="scan-result" id="scanResult"></div>
+        </div>
+        <div class="card" style="max-width:480px;margin:1rem auto 0;">
+          <div class="card-title">Mes pointages du jour</div>
+          <div id="myPointages"><div class="loading">Chargement…</div></div>
+        </div>
+      </div>
+
+      <!-- POINTAGES SUPERVISEUR -->
+      <div class="page" id="page-pointages">
+        <div class="page-title"><i class="fas fa-list-check" style="color:var(--accent)"></i> Suivi des pointages</div>
+        <div class="card">
+          <div style="display:flex;gap:10px;align-items:center;margin-bottom:1rem;flex-wrap:wrap;">
+            <input type="date" id="filterDate" class="form-group input" style="background:var(--bg3);border:1px solid var(--border-md);border-radius:8px;padding:7px 12px;color:var(--text);font-family:var(--font);">
+            <button class="btn btn-outline btn-sm" onclick="loadPointages()"><i class="fas fa-rotate"></i> Actualiser</button>
+            <button class="btn btn-sm" style="background:var(--navy-mid);color:#fff;" onclick="exportCSV()"><i class="fas fa-file-csv"></i> Exporter CSV</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Agent</th><th>Site</th><th>Type</th><th>Statut</th><th>GPS</th><th>Heure</th></tr></thead>
+              <tbody id="pointagesTable"><tr><td colspan="6" class="loading">Chargement…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- AGENTS -->
+      <div class="page" id="page-agents">
+        <div class="page-title" style="justify-content:space-between;">
+          <span><i class="fas fa-users" style="color:var(--accent)"></i> Agents</span>
+          <button class="btn btn-primary btn-sm" onclick="openAgentModal()"><i class="fas fa-user-plus"></i> Ajouter</button>
+        </div>
+        <div class="card">
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Agent</th><th>Email</th><th>Téléphone</th><th>Sites</th><th>Statut</th><th>Actions</th></tr></thead>
+              <tbody id="agentsTable"><tr><td colspan="6" class="loading">Chargement…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ALERTES -->
+      <div class="page" id="page-alertes">
+        <div class="page-title"><i class="fas fa-bell" style="color:var(--warn)"></i> Alertes & Notifications</div>
+        <div id="alertesList"><div class="loading">Chargement…</div></div>
+      </div>
+
+    </main>
+  </div>
+</div>
+
+<!-- ══════ MODALS ══════ -->
+<div class="modal-overlay" id="siteModal">
+  <div class="modal">
+    <div class="modal-title"><i class="fas fa-map-pin" style="color:var(--accent)"></i> <span id="siteModalTitle">Nouveau site</span></div>
+    <input type="hidden" id="s_id">
+    <div class="form-group"><label>Nom du site</label><input type="text" id="s_nom" placeholder="Ex: Banque ABC"></div>
+    <div class="form-group"><label>Adresse</label><input type="text" id="s_adresse" placeholder="Rue, Ville"></div>
+    <div class="two-col">
+      <div class="form-group"><label>Latitude GPS</label><input type="number" id="s_lat" step="0.000001" placeholder="5.3484"><button class="btn btn-sm btn-outline" style="margin-top:4px;width:100%" onclick="useMyLocation()"><i class="fas fa-crosshairs"></i> Ma position</button></div>
+      <div class="form-group"><label>Longitude GPS</label><input type="number" id="s_lon" step="0.000001" placeholder="-4.0024"></div>
+    </div>
+    <div class="two-col">
+      <div class="form-group"><label>Rayon GPS (m)</label><input type="number" id="s_rayon" value="100" min="10" max="5000"></div>
+      <div class="form-group"><label>Heure début</label><input type="time" id="s_debut" value="08:00"></div>
+    </div>
+    <div class="form-group"><label>Heure fin</label><input type="time" id="s_fin" value="18:00"></div>
+    <div class="form-group">
+      <label>Agents assignés</label>
+      <div id="s_agents" style="max-height:160px;overflow-y:auto;background:var(--bg3);border:1px solid var(--border-md);border-radius:8px;padding:8px;">
+        <div style="color:var(--text-muted);font-size:0.8rem;">Chargement…</div>
+      </div>
+    </div>
+    <div class="form-group" id="s_actif_wrap" style="display:none;"><label><input type="checkbox" id="s_actif"> Site actif</label></div>
+    <div class="modal-actions">
+      <button class="btn btn-outline" onclick="closeModal('siteModal')">Annuler</button>
+      <button class="btn btn-primary" style="width:auto" onclick="submitSite()"><i class="fas fa-check"></i> <span id="siteSubmitLbl">Créer</span></button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="agentModal">
+  <div class="modal">
+    <div class="modal-title"><i class="fas fa-user-plus" style="color:var(--accent)"></i> <span id="agentModalTitle">Nouvel agent</span></div>
+    <input type="hidden" id="a_id">
+    <div class="form-group"><label>Nom complet</label><input type="text" id="a_nom" placeholder="Prénom Nom"></div>
+    <div class="form-group"><label>Email</label><input type="email" id="a_email" placeholder="agent@securite.ci"></div>
+    <div class="form-group"><label>Téléphone</label><input type="tel" id="a_tel" placeholder="+225 07 00 00 00"></div>
+    <div class="form-group">
+      <label>Mot de passe <span id="a_pwd_hint" style="color:var(--text-muted);font-weight:400;font-size:0.75rem;">(laisser vide pour générer un mot de passe sécurisé)</span></label>
+      <input type="password" id="a_pwd" placeholder="Minimum 8 caractères">
+    </div>
+    <div class="form-group"><label><input type="checkbox" id="a_actif" checked> Agent actif</label></div>
+    <div id="a_generated" style="display:none;background:var(--accent-dim);border:1px solid var(--accent);border-radius:8px;padding:10px;margin-bottom:1rem;font-size:0.85rem;color:var(--text);"></div>
+    <div class="modal-actions">
+      <button class="btn btn-outline" onclick="closeModal('agentModal')">Annuler</button>
+      <button class="btn btn-primary" style="width:auto" onclick="submitAgent()"><i class="fas fa-check"></i> <span id="agentSubmitLbl">Créer</span></button>
+    </div>
+  </div>
+</div>
+
+<script>
+const API = '/api';
+let TOKEN = localStorage.getItem('sp_token') || '';
+let USER = normalizeUser(JSON.parse(localStorage.getItem('sp_user') || 'null'));
+let GPS_POS = null;
+let GPS_WATCH = null;
+
+// Normalise le rôle pour tolérer une casse / des espaces résiduels venant
+// d'anciens caches localStorage ou d'imports legacy.
+function normalizeUser(u) {
+  if(u && typeof u.role === 'string') u.role = u.role.toLowerCase().trim();
+  return u;
+}
+function isSuperviseur() {
+  return !!(USER && USER.role === 'superviseur');
+}
+
+// ── API HELPER ──
+async function api(path, method='GET', body=null) {
+  const opts = {
+    method,
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN }
+  };
+  if (body) opts.body = JSON.stringify(body);
+  const r = await fetch(API + path, opts);
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || 'Erreur serveur');
+  return data;
+}
+
+// ── AUTH ──
+async function doLogin() {
+  const email = document.getElementById('loginEmail').value.trim();
+  const pwd = document.getElementById('loginPassword').value;
+  const errEl = document.getElementById('loginError');
+  errEl.style.display = 'none';
+  try {
+    const res = await api('/auth/login', 'POST', { email, password: pwd });
+    TOKEN = res.token;
+    USER = normalizeUser(res.user);
+    localStorage.setItem('sp_token', TOKEN);
+    localStorage.setItem('sp_user', JSON.stringify(USER));
+    initApp();
+  } catch(e) {
+    errEl.textContent = e.message;
+    errEl.style.display = 'block';
+  }
+}
+document.getElementById('loginPassword').addEventListener('keydown', e => { if(e.key==='Enter') doLogin(); });
+
+function doLogout() {
+  TOKEN=''; USER=null;
+  localStorage.removeItem('sp_token');
+  localStorage.removeItem('sp_user');
+  if(GPS_WATCH) navigator.geolocation.clearWatch(GPS_WATCH);
+  document.getElementById('loginScreen').style.display = 'flex';
+  document.getElementById('appScreen').style.display = 'none';
+}
+
+// ── INIT ──
+function initApp() {
+  document.getElementById('loginScreen').style.display = 'none';
+  document.getElementById('appScreen').style.display = 'flex';
+  buildSidebar();
+  setUserInfo();
+  startGPS();
+  const sup = isSuperviseur();
+  showPage(sup ? 'dashboard' : 'scan');
+  if(sup) loadDashboard();
+  loadSites();
+  if(sup) { loadPointages(); loadAgents(); loadAlertes(); }
+}
+
+function setUserInfo() {
+  const init = USER.nom.split(' ').map(n=>n[0]).join('').slice(0,2).toUpperCase();
+  document.getElementById('topAvatar').textContent = init;
+  document.getElementById('topName').textContent = USER.nom.split(' ')[0];
+  const roleEl = document.getElementById('topRole');
+  const sup = isSuperviseur();
+  roleEl.textContent = sup ? 'Superviseur' : 'Agent';
+  roleEl.className = 'badge-role ' + (sup ? 'badge-sup' : 'badge-agt');
+}
+
+function buildSidebar() {
+  const sup = isSuperviseur();
+  const items = sup ? [
+    { id: 'dashboard', icon: 'fa-chart-line', label: 'Tableau de bord' },
+    { id: 'pointages', icon: 'fa-list-check', label: 'Pointages' },
+    { id: 'sep' },
+    { id: 'sites', icon: 'fa-map-location-dot', label: 'Sites & QR Codes' },
+    { id: 'agents', icon: 'fa-users', label: 'Agents' },
+    { id: 'sep' },
+    { id: 'alertes', icon: 'fa-bell', label: 'Alertes' },
+  ] : [
+    { id: 'scan', icon: 'fa-qrcode', label: 'Pointage' },
+    { id: 'sites', icon: 'fa-map-location-dot', label: 'Mes sites' },
+  ];
+  const sidebar = document.getElementById('sidebar');
+  sidebar.innerHTML = '';
+  // En-tête sidebar : logo de marque.
+  const logoWrap = document.createElement('div');
+  logoWrap.className = 'sidebar-logo';
+  const logoImg = document.createElement('img');
+  logoImg.src = '/static/logo.png';
+  logoImg.alt = 'Shadow Security';
+  logoWrap.appendChild(logoImg);
+  sidebar.appendChild(logoWrap);
+  items.forEach(item => {
+    if(item.id === 'sep') {
+      // Important : appendChild plutôt que innerHTML+=, sinon la sérialisation
+      // HTML détache les handlers onclick des boutons déjà ajoutés.
+      const sep = document.createElement('div');
+      sep.className = 'nav-sep';
+      sidebar.appendChild(sep);
+      return;
+    }
+    const btn = document.createElement('button');
+    btn.className = 'nav-item';
+    btn.id = 'nav-' + item.id;
+    btn.innerHTML = `<i class="fas ${item.icon}"></i> ${item.label}`;
+    btn.onclick = () => showPage(item.id);
+    sidebar.appendChild(btn);
+  });
+}
+
+function showPage(id) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  const pg = document.getElementById('page-' + id);
+  if(pg) pg.classList.add('active');
+  const nav = document.getElementById('nav-' + id);
+  if(nav) nav.classList.add('active');
+  if(id === 'scan') loadMyPointages();
+  if(id === 'pointages') loadPointages();
+  if(id === 'alertes') loadAlertes();
+}
+
+// ── GPS ──
+function startGPS() {
+  if (!navigator.geolocation) return setGPSStatus('err', 'GPS non disponible');
+  setGPSStatus('warn', 'Localisation en cours…');
+  GPS_WATCH = navigator.geolocation.watchPosition(
+    pos => {
+      GPS_POS = { lat: pos.coords.latitude, lon: pos.coords.longitude, acc: pos.coords.accuracy };
+      setGPSStatus('ok', `GPS actif — Précision ±${Math.round(pos.coords.accuracy)}m`);
+    },
+    () => setGPSStatus('err', 'GPS non autorisé — Activez la localisation'),
+    { enableHighAccuracy: true, maximumAge: 10000 }
+  );
+}
+function setGPSStatus(type, msg) {
+  const el = document.getElementById('gpsStatus');
+  if(!el) return;
+  el.className = 'gps-status gps-' + (type === 'ok' ? 'ok' : type === 'err' ? 'err' : 'warn');
+  el.innerHTML = `<i class="fas fa-location-dot"></i> ${msg}`;
+}
+
+// ── DASHBOARD ──
+async function loadDashboard() {
+  try {
+    const d = await api('/dashboard');
+    document.getElementById('dashStats').innerHTML = `
+      <div class="stat-card stat-green"><div class="stat-icon"><i class="fas fa-user-check" style="color:var(--accent)"></i></div><div class="stat-num">${d.presents}</div><div class="stat-lbl">Présents</div></div>
+      <div class="stat-card stat-red"><div class="stat-icon"><i class="fas fa-user-xmark" style="color:var(--danger)"></i></div><div class="stat-num">${d.absents}</div><div class="stat-lbl">Absents</div></div>
+      <div class="stat-card stat-warn"><div class="stat-icon"><i class="fas fa-clock" style="color:var(--warn)"></i></div><div class="stat-num">${d.retards}</div><div class="stat-lbl">Retards</div></div>
+      <div class="stat-card stat-blue"><div class="stat-icon"><i class="fas fa-map-pin" style="color:#5b9cf6"></i></div><div class="stat-num">${d.sites_actifs}</div><div class="stat-lbl">Sites actifs</div></div>
+    `;
+    // Timeline
+    const tl = document.getElementById('dashTimeline');
+    if(!d.pointages_recent.length) { tl.innerHTML = '<div class="empty"><i class="fas fa-inbox"></i>Aucun pointage</div>'; }
+    else tl.innerHTML = d.pointages_recent.slice(0,6).map(p => `
+      <div class="tl-item">
+        <div class="tl-dot" style="background:${p.statut==='a_l_heure'?'var(--accent)':p.statut==='retard'?'var(--warn)':'var(--danger)'}"></div>
+        <div class="tl-main">${p.agent_nom}</div>
+        <div class="tl-sub">${p.site_nom} — ${typeLbl(p.type)}</div>
+        <div class="tl-time">${fmtTime(p.timestamp)}</div>
+      </div>`).join('');
+    // Alertes résumé
+    const al = document.getElementById('dashAlertes');
+    if(!d.alertes_recent.length) { al.innerHTML = '<div class="empty"><i class="fas fa-check-circle"></i>Aucune alerte</div>'; }
+    else al.innerHTML = d.alertes_recent.map(a => alerteHTML(a)).join('');
+    // Badge cloche
+    if(d.alertes_non_lues > 0) {
+      document.getElementById('alertCount').textContent = d.alertes_non_lues;
+      document.getElementById('alertCount').style.display = 'flex';
+    }
+  } catch(e) { console.error(e); }
+}
+
+// ── SITES ──
+let SITES_CACHE = [];
+
+async function loadSites() {
+  try {
+    const sites = await api('/sites');
+    SITES_CACHE = sites;
+    const grid = document.getElementById('siteGrid');
+    const sel = document.getElementById('scanSiteSelect');
+    if(!sites.length) { grid.innerHTML = '<div class="empty"><i class="fas fa-map"></i>Aucun site</div>'; if(sel) sel.innerHTML='<option value="">— Aucun site —</option>'; return; }
+    if(sel) sel.innerHTML = '<option value="">— Choisir le site —</option>' + sites.map(s => `<option value="${s.id}">${escapeHTML(s.nom)}</option>`).join('');
+    const sup = isSuperviseur();
+    grid.innerHTML = sites.map(s => `
+      <div class="site-card">
+        <div class="site-card-header">
+          <div class="site-icon">🏢</div>
+          <div>
+            <div class="site-name">${escapeHTML(s.nom)}</div>
+            <div class="site-addr"><i class="fas fa-map-pin" style="font-size:0.7rem;color:var(--text-muted)"></i> ${escapeHTML(s.adresse||'')}</div>
+          </div>
+          <span class="badge ${s.actif?'badge-green':'badge-red'}" style="margin-left:auto"><span class="dot ${s.actif?'dot-green':''}"></span> ${s.actif?'Actif':'Inactif'}</span>
+        </div>
+        <div style="display:flex;gap:12px;align-items:center;">
+          <div class="qr-preview"><img id="qrimg-${s.id}" src="" alt="QR ${s.id}" style="width:90px;height:90px;display:block;"></div>
+          <div>
+            <div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:4px;"><i class="fas fa-users"></i> ${(s.agents_assignes||[]).length} agents</div>
+            <div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:4px;"><i class="fas fa-clock"></i> ${s.heure_debut}–${s.heure_fin}</div>
+            <div style="font-size:0.75rem;color:var(--text-muted);"><i class="fas fa-location-dot"></i> Rayon: ${s.rayon_metres}m</div>
+          </div>
+        </div>
+        <div class="site-actions">
+          <button class="btn btn-outline btn-sm" onclick="downloadQRPng('${s.id}')"><i class="fas fa-download"></i> QR PNG</button>
+          <button class="btn btn-sm" style="background:var(--navy-mid);color:#fff;" onclick="downloadAffiche('${s.id}')"><i class="fas fa-file-pdf"></i> Affiche PDF</button>
+          ${sup ? `<button class="btn btn-outline btn-sm" onclick="openSiteModal('${s.id}')"><i class="fas fa-pen"></i> Modifier</button>` : ''}
+          ${sup ? `<button class="btn btn-outline btn-sm" onclick="shareAffiche('${s.id}')" title="Génère un lien signé partageable"><i class="fas fa-share-nodes"></i> Lien</button>` : ''}
+        </div>
+      </div>`).join('');
+    sites.forEach(s => loadQRImage(s.id));
+    if(document.getElementById('btnAddSite'))
+      document.getElementById('btnAddSite').style.display = sup ? 'flex' : 'none';
+  } catch(e) { console.error(e); }
+}
+
+async function loadQRImage(siteId) {
+  try {
+    const resp = await fetch(`/api/sites/${siteId}/qrcode`, { headers: { Authorization: 'Bearer ' + TOKEN } });
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const img = document.getElementById('qrimg-' + siteId);
+    if(img) img.src = url;
+  } catch(e) {}
+}
+
+async function downloadQRPng(siteId) {
+  try {
+    const resp = await fetch(`/api/sites/${siteId}/qrcode`, { headers: { Authorization: 'Bearer ' + TOKEN } });
+    if(!resp.ok) throw new Error('HTTP ' + resp.status);
+    const blob = await resp.blob();
+    triggerDownload(blob, `QR_${siteId}.png`);
+  } catch(e) { alert('Erreur téléchargement QR'); }
+}
+
+async function downloadAffiche(siteId) {
+  try {
+    const resp = await fetch(`/api/sites/${siteId}/affiche-pdf`, { headers: { Authorization: 'Bearer ' + TOKEN } });
+    if(!resp.ok) throw new Error('HTTP ' + resp.status);
+    const blob = await resp.blob();
+    triggerDownload(blob, `Affiche_QR_${siteId}.pdf`);
+  } catch(e) { alert('Erreur téléchargement affiche'); }
+}
+
+async function shareAffiche(siteId) {
+  try {
+    const res = await api(`/sites/${siteId}/share-link`, 'POST');
+    await navigator.clipboard.writeText(res.url).catch(()=>{});
+    alert(`Lien signé (valide ${Math.round(res.expire_dans_secondes/60)} min) copié :\n${res.url}`);
+  } catch(e) { alert('Impossible de générer le lien : ' + e.message); }
+}
+
+function triggerDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// ── SITE MODAL (création + édition) ──
+function openSiteModal(siteId) {
+  document.getElementById('siteModalTitle').textContent = siteId ? 'Modifier le site' : 'Nouveau site';
+  document.getElementById('siteSubmitLbl').textContent = siteId ? 'Enregistrer' : 'Créer';
+  document.getElementById('s_id').value = siteId || '';
+  document.getElementById('s_actif_wrap').style.display = siteId ? 'block' : 'none';
+  const fields = ['s_nom','s_adresse','s_lat','s_lon','s_rayon','s_debut','s_fin'];
+  if(siteId) {
+    const s = SITES_CACHE.find(x => x.id === siteId);
+    if(!s) return;
+    document.getElementById('s_nom').value = s.nom;
+    document.getElementById('s_adresse').value = s.adresse || '';
+    document.getElementById('s_lat').value = s.latitude;
+    document.getElementById('s_lon').value = s.longitude;
+    document.getElementById('s_rayon').value = s.rayon_metres;
+    document.getElementById('s_debut').value = s.heure_debut;
+    document.getElementById('s_fin').value = s.heure_fin;
+    document.getElementById('s_actif').checked = !!s.actif;
+    renderAgentsCheckboxes(s.agents_assignes || []);
+  } else {
+    document.getElementById('s_nom').value = '';
+    document.getElementById('s_adresse').value = '';
+    document.getElementById('s_lat').value = '';
+    document.getElementById('s_lon').value = '';
+    document.getElementById('s_rayon').value = 100;
+    document.getElementById('s_debut').value = '08:00';
+    document.getElementById('s_fin').value = '18:00';
+    document.getElementById('s_actif').checked = true;
+    renderAgentsCheckboxes([]);
+  }
+  openModal('siteModal');
+}
+
+async function renderAgentsCheckboxes(selected) {
+  const box = document.getElementById('s_agents');
+  try {
+    const agents = await api('/agents');
+    if(!agents.length) { box.innerHTML = '<div style="color:var(--text-muted);font-size:0.8rem;">Aucun agent disponible</div>'; return; }
+    box.innerHTML = agents.map(a => `
+      <label style="display:flex;align-items:center;gap:8px;padding:4px 0;cursor:pointer;font-size:0.85rem;">
+        <input type="checkbox" class="s_agent_cb" value="${a.id}" ${selected.includes(a.id)?'checked':''} ${a.actif?'':'disabled'}>
+        <span>${escapeHTML(a.nom)} <span style="color:var(--text-muted);font-size:0.75rem;">(${a.id})</span>${a.actif?'':' <span style="color:var(--text-dim)">— inactif</span>'}</span>
+      </label>
+    `).join('');
+  } catch(e) { box.innerHTML = '<div style="color:var(--danger);font-size:0.8rem;">Erreur de chargement des agents</div>'; }
+}
+
+async function submitSite() {
+  const id = document.getElementById('s_id').value;
+  const agents_assignes = [...document.querySelectorAll('.s_agent_cb:checked')].map(cb => cb.value);
+  const payload = {
+    nom: document.getElementById('s_nom').value.trim(),
+    adresse: document.getElementById('s_adresse').value.trim(),
+    latitude: parseFloat(document.getElementById('s_lat').value),
+    longitude: parseFloat(document.getElementById('s_lon').value),
+    rayon_metres: parseInt(document.getElementById('s_rayon').value, 10),
+    heure_debut: document.getElementById('s_debut').value,
+    heure_fin: document.getElementById('s_fin').value,
+    agents_assignes
+  };
+  if(id) payload.actif = document.getElementById('s_actif').checked;
+  try {
+    await api(id ? `/sites/${id}` : '/sites', id ? 'PUT' : 'POST', payload);
+    closeModal('siteModal');
+    loadSites();
+  } catch(e) { alert(e.message); }
+}
+
+function useMyLocation() {
+  if(GPS_POS) {
+    document.getElementById('s_lat').value = GPS_POS.lat.toFixed(6);
+    document.getElementById('s_lon').value = GPS_POS.lon.toFixed(6);
+  } else { alert('GPS non disponible.'); }
+}
+
+// ── SCAN QR Code via caméra ──
+let QR_SCANNER = null;
+
+// Diagnostique précisément pourquoi le scan n'est pas disponible.
+// Retourne null si tout est OK, sinon un message explicite pour l'utilisateur.
+function diagnoseScanReadiness() {
+  if (!window.isSecureContext) {
+    return "Le scan caméra nécessite HTTPS (ou localhost). "
+         + "Accédez à l'application via une URL sécurisée.";
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    return "Votre navigateur ne supporte pas l'API caméra. "
+         + "Utilisez Chrome, Edge, Firefox ou Safari à jour.";
+  }
+  if (typeof Html5Qrcode === 'undefined') {
+    const detail = window.QR_LIB_STATUS && window.QR_LIB_STATUS.lastError
+      ? ' (' + window.QR_LIB_STATUS.lastError + ')'
+      : '';
+    return "Bibliothèque de scan non chargée" + detail
+         + ". Vérifiez votre connexion Internet ou désactivez les bloqueurs "
+         + "(uBlock, NoScript, antivirus filtrant) pour ce site, puis rechargez.";
+  }
+  return null;
+}
+
+// Attend jusqu'à `timeoutMs` que html5-qrcode finisse de se charger
+// (le script est inséré dynamiquement avec fallback CDN, donc le clic peut
+// survenir avant la fin du téléchargement sur connexion lente).
+function waitForQRLib(timeoutMs = 3000) {
+  return new Promise(resolve => {
+    if (typeof Html5Qrcode !== 'undefined') return resolve(true);
+    const start = Date.now();
+    const t = setInterval(() => {
+      if (typeof Html5Qrcode !== 'undefined') { clearInterval(t); resolve(true); }
+      else if (Date.now() - start > timeoutMs) { clearInterval(t); resolve(false); }
+    }, 100);
+  });
+}
+
+async function startCameraScan() {
+  if (!GPS_POS) {
+    alert('GPS non disponible. Activez la localisation et réessayez.');
+    return;
+  }
+  // Laisse une chance à la lib de finir de charger avant de râler.
+  if (typeof Html5Qrcode === 'undefined') await waitForQRLib();
+  const problem = diagnoseScanReadiness();
+  if (problem) { alert(problem); return; }
+
+  const readerEl = document.getElementById('qrReader');
+  const ring = document.getElementById('scanRing');
+  if (QR_SCANNER) { await stopCameraScan(); return; }
+  readerEl.style.display = 'block';
+  ring.classList.add('scanning');
+  QR_SCANNER = new Html5Qrcode('qrReader');
+  try {
+    await QR_SCANNER.start(
+      { facingMode: 'environment' },
+      { fps: 10, qrbox: { width: 240, height: 240 } },
+      decoded => onQRDecoded(decoded),
+      () => {}
+    );
+  } catch (e) {
+    ring.classList.remove('scanning');
+    readerEl.style.display = 'none';
+    QR_SCANNER = null;
+    // Différencie les causes d'échec pour guider l'utilisateur.
+    const name = (e && e.name) || '';
+    const msg = (e && e.message) || String(e);
+    let userMsg;
+    if (name === 'NotAllowedError' || /permission/i.test(msg)) {
+      userMsg = "Accès caméra refusé. Autorisez la caméra dans les paramètres "
+              + "du site (icône cadenas à gauche de l'URL) puis rechargez.";
+    } else if (name === 'NotFoundError' || /no camera|device not found/i.test(msg)) {
+      userMsg = "Aucune caméra détectée sur cet appareil.";
+    } else if (name === 'NotReadableError' || /in use|already/i.test(msg)) {
+      userMsg = "La caméra est utilisée par une autre application. Fermez-la et réessayez.";
+    } else {
+      userMsg = "Impossible d'activer la caméra : " + msg;
+    }
+    alert(userMsg);
+  }
+}
+
+async function stopCameraScan() {
+  document.getElementById('scanRing').classList.remove('scanning');
+  document.getElementById('qrReader').style.display = 'none';
+  if(QR_SCANNER) {
+    try { await QR_SCANNER.stop(); } catch(_) {}
+    try { QR_SCANNER.clear(); } catch(_) {}
+    QR_SCANNER = null;
+  }
+}
+
+async function onQRDecoded(raw) {
+  let siteId = null;
+  try {
+    const obj = JSON.parse(raw);
+    siteId = obj.site_id;
+  } catch(_) { /* QR non JSON */ }
+  if(!siteId) { showScanError('QR Code non reconnu'); return; }
+  await stopCameraScan();
+  await submitPointage(siteId);
+}
+
+async function doManualPointage() {
+  const siteId = document.getElementById('scanSiteSelect').value;
+  if(!siteId) { alert('Sélectionnez un site dans la liste.'); return; }
+  await submitPointage(siteId);
+}
+
+async function submitPointage(siteId) {
+  if(!GPS_POS) { alert('GPS non disponible.'); return; }
+  const ring = document.getElementById('scanRing');
+  const resultEl = document.getElementById('scanResult');
+  resultEl.className = 'scan-result'; resultEl.style.display = 'none';
+  try {
+    const res = await api('/pointage', 'POST', {
+      site_id: siteId,
+      type: document.getElementById('scanType').value,
+      latitude: GPS_POS.lat,
+      longitude: GPS_POS.lon
+    });
+    ring.classList.remove('scanning');
+    ring.classList.add('success-ring');
+    setTimeout(() => ring.classList.remove('success-ring'), 3000);
+    resultEl.className = 'scan-result show scan-ok';
+    resultEl.innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;color:var(--accent);font-weight:700;margin-bottom:8px;">
+        <i class="fas fa-circle-check"></i> Pointage enregistré
+      </div>
+      <div style="font-size:0.88rem;color:var(--text-muted);">
+        <b style="color:var(--text)">${escapeHTML(res.pointage.site_nom)}</b> — ${typeLbl(res.pointage.type)}<br>
+        <i class="fas fa-clock"></i> ${fmtTime(res.pointage.timestamp)}
+        &nbsp;|&nbsp;
+        <i class="fas fa-location-dot"></i> ${res.gps.distance_metres}m du site
+        ${res.pointage.statut==='retard' ? `<br><span style="color:var(--warn)"><i class="fas fa-triangle-exclamation"></i> Retard de ${res.pointage.retard_minutes} min</span>` : ''}
+      </div>`;
+    loadMyPointages();
+  } catch(e) { showScanError(e.message); }
+}
+
+function showScanError(msg) {
+  document.getElementById('scanRing').classList.remove('scanning');
+  const resultEl = document.getElementById('scanResult');
+  resultEl.className = 'scan-result show scan-fail';
+  resultEl.innerHTML = `<div style="color:var(--danger);font-weight:600;margin-bottom:6px;"><i class="fas fa-circle-xmark"></i> Échec du pointage</div><div style="font-size:0.85rem;color:var(--text-muted);">${escapeHTML(msg)}</div>`;
+}
+
+async function loadMyPointages() {
+  const today = new Date().toISOString().split('T')[0];
+  try {
+    const list = await api('/pointages?date=' + today);
+    const el = document.getElementById('myPointages');
+    if(!list.length) { el.innerHTML = '<div class="empty"><i class="fas fa-inbox"></i>Aucun pointage aujourd\'hui</div>'; return; }
+    el.innerHTML = list.slice(0,10).map(p => `
+      <div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border);">
+        <span class="badge ${p.statut==='retard'?'badge-warn':p.statut==='absent'?'badge-red':'badge-green'}">${typeLbl(p.type)}</span>
+        <span style="flex:1;font-size:0.85rem;">${p.site_nom}</span>
+        <span style="font-size:0.78rem;color:var(--text-muted);font-family:var(--mono)">${fmtTime(p.timestamp)}</span>
+      </div>`).join('');
+  } catch(e) {}
+}
+
+// ── POINTAGES SUPERVISEUR ──
+async function loadPointages() {
+  const date = document.getElementById('filterDate')?.value || new Date().toISOString().split('T')[0];
+  try {
+    const list = await api('/pointages?date=' + date);
+    const tbody = document.getElementById('pointagesTable');
+    if(!list.length) { tbody.innerHTML = '<tr><td colspan="6" class="empty">Aucun pointage</td></tr>'; return; }
+    tbody.innerHTML = list.map(p => `
+      <tr>
+        <td><b>${p.agent_nom}</b><br><span class="mono" style="color:var(--text-muted)">${p.agent_id}</span></td>
+        <td>${p.site_nom}</td>
+        <td><span class="badge badge-accent">${typeLbl(p.type)}</span></td>
+        <td><span class="badge ${p.statut==='retard'?'badge-warn':p.statut==='absent'?'badge-red':'badge-green'}">${statutLbl(p.statut)}</span></td>
+        <td><span style="font-size:0.78rem;color:var(--text-muted)">${p.distance_metres}m</span></td>
+        <td class="mono">${fmtTime(p.timestamp)}</td>
+      </tr>`).join('');
+  } catch(e) {}
+}
+document.getElementById('filterDate') && document.getElementById('filterDate').addEventListener('change', loadPointages);
+
+function exportCSV() {
+  const rows = [['Agent','Site','Type','Statut','Distance','Heure']];
+  document.querySelectorAll('#pointagesTable tr').forEach(tr => {
+    const cells = [...tr.querySelectorAll('td')].map(td => td.textContent.trim().replace(/\n+/g,' '));
+    if(cells.length) rows.push(cells);
+  });
+  const csv = rows.map(r => r.join(';')).join('\n');
+  const blob = new Blob(['\uFEFF'+csv], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = `pointages_${new Date().toISOString().split('T')[0]}.csv`; a.click();
+}
+
+// ── AGENTS ──
+let AGENTS_CACHE = [];
+
+async function loadAgents() {
+  try {
+    const agents = await api('/agents');
+    AGENTS_CACHE = agents;
+    const tbody = document.getElementById('agentsTable');
+    if(!agents.length) { tbody.innerHTML = '<tr><td colspan="6" class="empty">Aucun agent</td></tr>'; return; }
+    tbody.innerHTML = agents.map(a => `
+      <tr>
+        <td>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div class="avatar-sm">${escapeHTML(a.nom.split(' ').map(n=>n[0]).join('').slice(0,2).toUpperCase())}</div>
+            <b>${escapeHTML(a.nom)}</b>
+          </div>
+        </td>
+        <td style="color:var(--text-muted)">${escapeHTML(a.email)}</td>
+        <td style="font-family:var(--mono);font-size:0.8rem">${escapeHTML(a.telephone||'—')}</td>
+        <td style="font-size:0.78rem;color:var(--text-muted)">${(a.sites_assignes||[]).length}</td>
+        <td><span class="badge ${a.actif?'badge-green':'badge-red'}">${a.actif?'Actif':'Inactif'}</span></td>
+        <td style="white-space:nowrap;">
+          <button class="btn btn-outline btn-sm" onclick="openAgentModal('${a.id}')" title="Modifier"><i class="fas fa-pen"></i></button>
+          <button class="btn btn-outline btn-sm" onclick="toggleAgentActif('${a.id}', ${!a.actif})" title="${a.actif?'Désactiver':'Réactiver'}"><i class="fas fa-${a.actif?'user-slash':'user-check'}"></i></button>
+        </td>
+      </tr>`).join('');
+  } catch(e) {}
+}
+
+function openAgentModal(agentId) {
+  document.getElementById('agentModalTitle').textContent = agentId ? 'Modifier l\'agent' : 'Nouvel agent';
+  document.getElementById('agentSubmitLbl').textContent = agentId ? 'Enregistrer' : 'Créer';
+  document.getElementById('a_id').value = agentId || '';
+  document.getElementById('a_generated').style.display = 'none';
+  document.getElementById('a_pwd').value = '';
+  if(agentId) {
+    const a = AGENTS_CACHE.find(x => x.id === agentId);
+    if(!a) return;
+    document.getElementById('a_nom').value = a.nom;
+    document.getElementById('a_email').value = a.email;
+    document.getElementById('a_tel').value = a.telephone || '';
+    document.getElementById('a_actif').checked = !!a.actif;
+    document.getElementById('a_pwd').placeholder = 'Laisser vide pour conserver le mot de passe actuel';
+    document.getElementById('a_pwd_hint').textContent = '(laisser vide pour conserver le mot de passe actuel)';
+  } else {
+    document.getElementById('a_nom').value = '';
+    document.getElementById('a_email').value = '';
+    document.getElementById('a_tel').value = '';
+    document.getElementById('a_actif').checked = true;
+    document.getElementById('a_pwd').placeholder = 'Minimum 8 caractères';
+    document.getElementById('a_pwd_hint').textContent = '(laisser vide pour générer un mot de passe sécurisé)';
+  }
+  openModal('agentModal');
+}
+
+async function submitAgent() {
+  const id = document.getElementById('a_id').value;
+  const payload = {
+    nom: document.getElementById('a_nom').value.trim(),
+    email: document.getElementById('a_email').value.trim(),
+    telephone: document.getElementById('a_tel').value.trim(),
+    actif: document.getElementById('a_actif').checked
+  };
+  const pwd = document.getElementById('a_pwd').value;
+  if(pwd) payload.password = pwd;
+  try {
+    const res = await api(id ? `/agents/${id}` : '/agents', id ? 'PUT' : 'POST', payload);
+    if(res.password_genere) {
+      const box = document.getElementById('a_generated');
+      box.style.display = 'block';
+      box.innerHTML = `<b><i class="fas fa-key"></i> Mot de passe généré :</b> <span style="font-family:var(--mono);user-select:all">${escapeHTML(res.password_genere)}</span><br><small>Communiquez-le à l'agent — il ne sera plus affiché.</small>`;
+      await loadAgents();
+      return;
+    }
+    closeModal('agentModal');
+    loadAgents();
+  } catch(e) { alert(e.message); }
+}
+
+async function toggleAgentActif(agentId, nextState) {
+  try {
+    await api(`/agents/${agentId}/actif`, 'PATCH', { actif: nextState });
+    loadAgents();
+  } catch(e) { alert(e.message); }
+}
+
+// ── ALERTES ──
+async function loadAlertes() {
+  try {
+    const alertes = await api('/alertes');
+    const el = document.getElementById('alertesList');
+    if(!alertes.length) { el.innerHTML = '<div class="empty"><i class="fas fa-check-circle"></i>Aucune alerte</div>'; return; }
+    el.innerHTML = alertes.map(a => alerteHTML(a, true)).join('');
+    const unread = alertes.filter(a=>!a.lue).length;
+    if(unread) { document.getElementById('alertCount').textContent = unread; document.getElementById('alertCount').style.display='flex'; }
+  } catch(e) {}
+}
+
+function alerteHTML(a, withAction=false) {
+  const icons = { gps_invalide: 'fa-location-xmark', retard: 'fa-clock', absence: 'fa-user-slash' };
+  const types = { gps_invalide: 'alert-gps', retard: 'alert-retard', absence: 'alert-absence' };
+  return `
+    <div class="alert-item ${types[a.type]||'alert-retard'} ${a.lue?'':'alert-unread'}" id="alerte-${a.id}">
+      <div class="alert-icon"><i class="fas ${icons[a.type]||'fa-bell'}"></i></div>
+      <div class="alert-text">
+        <div class="alert-msg">${a.message}</div>
+        <div class="alert-time"><i class="fas fa-clock"></i> ${fmtTime(a.timestamp)}</div>
+      </div>
+      ${withAction && !a.lue ? `<button class="btn btn-sm btn-outline" onclick="markRead('${a.id}')"><i class="fas fa-check"></i></button>` : ''}
+    </div>`;
+}
+
+async function markRead(id) {
+  await api('/alertes/' + id + '/lue', 'PUT');
+  document.getElementById('alerte-' + id)?.classList.remove('alert-unread');
+  document.querySelector(`#alerte-${id} button`)?.remove();
+}
+
+// ── UTILS ──
+function escapeHTML(s) {
+  if(s === null || s === undefined) return '';
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function typeLbl(t) { return {arrivee:'Arrivée',ronde:'Ronde',depart:'Départ'}[t]||t; }
+function statutLbl(s) { return {a_l_heure:'À l\'heure',retard:'Retard',absent:'Absent'}[s]||s; }
+function fmtTime(iso) {
+  const d = new Date(iso);
+  return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+}
+function openModal(id) { document.getElementById(id).classList.add('open'); }
+function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+document.querySelectorAll('.modal-overlay').forEach(m => m.addEventListener('click', e => { if(e.target===m) m.classList.remove('open'); }));
+
+// ── AUTO INIT ──
+// Si un token est présent en localStorage, on revalide TOUJOURS contre
+// /api/auth/me avant de monter l'UI : c'est le seul moyen de garantir que
+// `USER.role` reflète l'état réel du serveur (et pas une ancienne version
+// du schéma stockée en cache).
+async function bootApp() {
+  if(!TOKEN) {
+    document.getElementById('loginScreen').style.display = 'flex';
+    return;
+  }
+  try {
+    USER = normalizeUser(await api('/auth/me'));
+    localStorage.setItem('sp_user', JSON.stringify(USER));
+    initApp();
+  } catch(e) {
+    // Token invalide / expiré → on purge et on revient au login.
+    localStorage.removeItem('sp_token');
+    localStorage.removeItem('sp_user');
+    TOKEN = ''; USER = null;
+    document.getElementById('loginScreen').style.display = 'flex';
+  }
+}
+bootApp();
+
+// Refresh dashboard every 60s
+setInterval(() => { if(isSuperviseur() && document.getElementById('page-dashboard')?.classList.contains('active')) loadDashboard(); }, 60000);
+</script>
+</body>
+</html>

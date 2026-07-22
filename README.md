@@ -207,3 +207,4 @@ gunicorn -w 4 -b 0.0.0.0:5000 app:app
 - [ ] Sauvegardes régulières de `data/securepresence.db`
 - [ ] Rotation des QR Codes (TOTP) pour empêcher la réutilisation par photo
 "# shadow" 
+"# shadow" 
