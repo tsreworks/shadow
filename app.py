@@ -7,7 +7,7 @@ le préfixe historique « SECUREPRESENCE_ » pour ne pas casser les déploiement
 existants (sessions JWT, liens signés et données utilisateur en cours).
 """
 
-import json, os, sys, uuid, math, secrets, re, time, threading
+import json, os, sys, uuid, math, secrets, re, time, threading, base64, io
 from collections import deque
 from functools import wraps
 from datetime import datetime, timedelta, timezone
@@ -21,7 +21,8 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import Column, String, Integer, Float, Boolean, DateTime, ForeignKey, Table
+from sqlalchemy import (Column, String, Integer, Float, Boolean, DateTime,
+                        ForeignKey, Table, Text, text, inspect as sqla_inspect)
 from sqlalchemy.orm import relationship
 from werkzeug.security import generate_password_hash, check_password_hash
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
@@ -59,6 +60,9 @@ _resource_signer = URLSafeTimedSerializer(app.config['SECRET_KEY'], salt='secure
 EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 RESOURCE_LINK_TTL = 300        # secondes — durée de vie d'un lien signé partageable
 LATE_THRESHOLD_MIN = 15        # minutes au-delà de l'heure prévue pour qualifier un retard
+# Taille maximale d'une photo de preuve (chaîne base64/data-URL reçue du client).
+# ~6 Mo de base64 ≈ 4,5 Mo décodés — largement suffisant pour une photo caméra JPEG.
+MAX_PHOTO_B64 = 6_000_000
 
 # ─────────────── RATE LIMITING (sliding window in-memory) ───────────────
 # Implémentation légère sans dépendance externe. Pour multi-worker, brancher Redis.
@@ -134,13 +138,49 @@ class Site(db.Model):
     heure_debut = Column(String(5), default='08:00')  # 'HH:MM'
     heure_fin = Column(String(5), default='18:00')
     agents = relationship('User', secondary=site_agents, back_populates='sites_assignes')
+    rondes = relationship('Ronde', back_populates='site',
+                          cascade='all, delete-orphan',
+                          order_by='Ronde.ordre')
 
     def to_dict(self):
         return {'id': self.id, 'nom': self.nom, 'adresse': self.adresse,
                 'latitude': self.latitude, 'longitude': self.longitude,
                 'rayon_metres': self.rayon_metres, 'actif': self.actif,
                 'heure_debut': self.heure_debut, 'heure_fin': self.heure_fin,
-                'agents_assignes': [a.id for a in self.agents]}
+                'agents_assignes': [a.id for a in self.agents],
+                'rondes': [r.to_dict() for r in self.rondes]}
+
+class Ronde(db.Model):
+    """Point de passage d'une ronde rattaché à un site.
+
+    Chaque ronde porte un jeton unique encodé dans son QR Code et des délais
+    minimal/maximal (en minutes) attendus par rapport à la ronde précédente
+    effectuée par l'agent sur ce site — c'est ce qui permet de contrôler le
+    rythme des passages."""
+    __tablename__ = 'rondes'
+    id = Column(String(32), primary_key=True)
+    site_id = Column(String(32), ForeignKey('sites.id', ondelete='CASCADE'),
+                     nullable=False, index=True)
+    nom = Column(String(120), nullable=False)
+    ordre = Column(Integer, default=1, nullable=False)          # ordre de passage
+    token = Column(String(64), unique=True, nullable=False, index=True)  # jeton QR
+    delai_min_minutes = Column(Integer, default=0, nullable=False)
+    delai_max_minutes = Column(Integer, default=0, nullable=False)  # 0 = pas de max
+    actif = Column(Boolean, default=True, nullable=False)
+    site = relationship('Site', back_populates='rondes')
+
+    def to_dict(self, include_token=False):
+        # Le jeton n'est jamais exposé dans les réponses JSON : il ne circule que
+        # dans l'image du QR Code générée côté serveur.
+        d = {'id': self.id, 'site_id': self.site_id, 'nom': self.nom,
+             'ordre': self.ordre,
+             'delai_min_minutes': self.delai_min_minutes,
+             'delai_max_minutes': self.delai_max_minutes,
+             'actif': self.actif,
+             'qr_url': f'/api/rondes/{self.id}/qrcode'}
+        if include_token:
+            d['token'] = self.token
+        return d
 
 class Pointage(db.Model):
     __tablename__ = 'pointages'
@@ -156,6 +196,11 @@ class Pointage(db.Model):
     longitude = Column(Float, nullable=False)
     distance_metres = Column(Float, nullable=False)
     retard_minutes = Column(Integer, default=0)
+    ronde_id = Column(String(32), ForeignKey('rondes.id'), nullable=True, index=True)
+    ronde_nom = Column(String(120), nullable=True)
+    # Preuve visuelle : data-URL base64 (image JPEG) liée de façon permanente au
+    # pointage. Servie uniquement via /api/pointages/<id>/photo (accès contrôlé).
+    photo_data = Column(Text, nullable=True)
 
     def to_dict(self):
         return {'id': self.id, 'agent_id': self.agent_id, 'agent_nom': self.agent_nom,
@@ -164,7 +209,11 @@ class Pointage(db.Model):
                 'timestamp': self.timestamp.isoformat(),
                 'latitude': self.latitude, 'longitude': self.longitude,
                 'distance_metres': self.distance_metres,
-                'retard_minutes': self.retard_minutes or 0}
+                'retard_minutes': self.retard_minutes or 0,
+                'ronde_id': self.ronde_id, 'ronde_nom': self.ronde_nom,
+                'photo_url': (f'/api/pointages/{self.id}/photo'
+                              if self.photo_data else None),
+                'has_photo': bool(self.photo_data)}
 
 class Alerte(db.Model):
     __tablename__ = 'alertes'
@@ -368,6 +417,103 @@ def _apply_agents_assignment(site, agent_ids):
             cleaned.append(agent)
     site.agents = cleaned
 
+# ─────────────── RONDES & PREUVES PHOTO (helpers) ───────────────
+
+def _gen_ronde_token():
+    """Jeton unique et non devinable encodé dans le QR Code d'une ronde."""
+    return secrets.token_urlsafe(24)
+
+def _decode_data_url(s):
+    """Décode une data-URL base64 → (bytes, mimetype), ou (None, None) si invalide."""
+    if not s or not isinstance(s, str):
+        return None, None
+    mime, b64 = 'image/jpeg', s
+    if s.startswith('data:'):
+        try:
+            header, b64 = s.split(',', 1)
+            mime = header[5:].split(';')[0] or 'image/jpeg'
+        except ValueError:
+            return None, None
+    try:
+        raw = base64.b64decode(b64, validate=False)
+    except (ValueError, TypeError):
+        return None, None
+    return (raw, mime) if raw else (None, None)
+
+def _clean_photo_input(s):
+    """Valide la photo de preuve reçue. Retourne (data_url|None, error|None)."""
+    if s is None or s == '':
+        return None, None
+    if not isinstance(s, str):
+        return None, "Photo invalide"
+    if len(s) > MAX_PHOTO_B64:
+        return None, "Photo trop volumineuse"
+    if not s.startswith('data:image/'):
+        return None, "Format de photo non supporté"
+    raw, _mime = _decode_data_url(s)
+    if raw is None:
+        return None, "Photo illisible"
+    return s, None
+
+def _parse_rondes_payload(rondes):
+    """Valide/normalise la liste de rondes reçue. Retourne (liste|None, error|None).
+
+    None (et pas []) signifie « champ absent » → on ne touche pas aux rondes."""
+    if rondes is None:
+        return None, None
+    if not isinstance(rondes, list):
+        return None, "Format des rondes invalide"
+    cleaned = []
+    for rd in rondes:
+        if not isinstance(rd, dict):
+            return None, "Format d'une ronde invalide"
+        nom = (rd.get('nom') or '').strip()
+        if not nom:
+            return None, "Nom de ronde requis"
+        try:
+            ordre = int(rd.get('ordre', len(cleaned) + 1))
+            dmin = int(rd.get('delai_min_minutes', 0))
+            dmax = int(rd.get('delai_max_minutes', 0))
+        except (TypeError, ValueError):
+            return None, "Valeurs numériques de ronde invalides"
+        if ordre < 1:
+            return None, "Ordre de ronde invalide"
+        if dmin < 0 or dmax < 0:
+            return None, "Les délais de ronde doivent être positifs"
+        if dmax and dmax < dmin:
+            return None, "Le délai max doit être supérieur ou égal au délai min"
+        item = {'nom': nom, 'ordre': ordre, 'delai_min_minutes': dmin,
+                'delai_max_minutes': dmax, 'actif': bool(rd.get('actif', True))}
+        if rd.get('id'):
+            item['id'] = rd['id']
+        cleaned.append(item)
+    return cleaned, None
+
+def _apply_rondes(site, rondes):
+    """Synchronise les rondes d'un site : met à jour l'existant, crée les nouvelles,
+    supprime celles qui ne figurent plus dans la liste. `rondes` doit être une liste
+    déjà validée par `_parse_rondes_payload` (ou None pour ne rien changer)."""
+    if rondes is None:
+        return
+    existing = {r.id: r for r in site.rondes}
+    keep_ids = set()
+    for rd in rondes:
+        rid = rd.get('id')
+        ronde = existing.get(rid) if rid else None
+        if ronde is None:
+            ronde = Ronde(id="RONDE_" + uuid.uuid4().hex[:8].upper(),
+                          site_id=site.id, token=_gen_ronde_token())
+            db.session.add(ronde)
+        ronde.nom = rd['nom']
+        ronde.ordre = rd['ordre']
+        ronde.delai_min_minutes = rd['delai_min_minutes']
+        ronde.delai_max_minutes = rd['delai_max_minutes']
+        ronde.actif = rd['actif']
+        keep_ids.add(ronde.id)
+    for ronde in list(site.rondes):
+        if ronde.id not in keep_ids:
+            db.session.delete(ronde)
+
 @app.route('/api/sites', methods=['POST'])
 @role_required('superviseur')
 def create_site():
@@ -375,10 +521,14 @@ def create_site():
     fields, agents_ids, err = _parse_site_payload(data, partial=False)
     if err:
         return jsonify({"error": err}), 400
+    rondes, rerr = _parse_rondes_payload(data.get('rondes'))
+    if rerr:
+        return jsonify({"error": rerr}), 400
     site = Site(id="SITE_" + uuid.uuid4().hex[:6].upper(), **fields)
     db.session.add(site)
     db.session.flush()
     _apply_agents_assignment(site, agents_ids or [])
+    _apply_rondes(site, rondes)
     db.session.commit()
     return jsonify(site.to_dict()), 201
 
@@ -392,9 +542,13 @@ def update_site(site_id):
     fields, agents_ids, err = _parse_site_payload(data, partial=True)
     if err:
         return jsonify({"error": err}), 400
+    rondes, rerr = _parse_rondes_payload(data.get('rondes')) if 'rondes' in data else (None, None)
+    if rerr:
+        return jsonify({"error": rerr}), 400
     for k, v in fields.items():
         setattr(site, k, v)
     _apply_agents_assignment(site, agents_ids)
+    _apply_rondes(site, rondes)
     db.session.commit()
     return jsonify(site.to_dict())
 
@@ -451,30 +605,84 @@ def enregistrer_pointage():
             "gps": gps_info
         }), 400
 
+    # ── Résolution de la ronde (optionnelle) ──
+    # Un QR de ronde transporte un jeton ; un QR de site n'en a pas. La présence
+    # d'un jeton force le type « ronde » et active le contrôle d'intervalle.
+    ronde = None
+    ronde_ref = data.get('ronde_token') or data.get('ronde_id')
+    if ronde_ref:
+        ronde = Ronde.query.filter_by(token=ronde_ref, site_id=site.id).first()
+        if ronde is None:
+            ronde = Ronde.query.filter_by(id=ronde_ref, site_id=site.id).first()
+        if ronde is None or not ronde.actif:
+            return jsonify({"error": "Ronde introuvable ou inactive pour ce site"}), 404
+
+    # ── Photo de preuve (optionnelle, obligatoire côté UI pour les rondes) ──
+    photo_clean, photo_err = _clean_photo_input(data.get('photo'))
+    if photo_err:
+        return jsonify({"error": photo_err}), 400
+
     # ── Vérification horaire ──
     maintenant = datetime.now(timezone.utc).astimezone()
     h, m = map(int, site.heure_debut.split(':'))
     heure_prevue = maintenant.replace(hour=h, minute=m, second=0, microsecond=0)
-    retard_minutes = int((maintenant - heure_prevue).total_seconds() / 60)
+    retard_arrivee = int((maintenant - heure_prevue).total_seconds() / 60)
+    ts_naif = maintenant.replace(tzinfo=None)
 
-    type_pointage = data.get('type', 'arrivee')
+    type_pointage = 'ronde' if ronde else data.get('type', 'arrivee')
     if type_pointage not in ('arrivee', 'ronde', 'depart'):
         return jsonify({"error": "Type de pointage invalide"}), 400
+
     statut = "a_l_heure"
-    if type_pointage == 'arrivee' and retard_minutes > LATE_THRESHOLD_MIN:
+    retard_minutes = 0
+    if type_pointage == 'arrivee' and retard_arrivee > LATE_THRESHOLD_MIN:
         statut = "retard"
+        retard_minutes = retard_arrivee
         creer_alerte("retard", user.id, site.id,
-                     f"RETARD: {user.nom} a pointé {retard_minutes}min après l'heure prévue sur {site.nom}")
+                     f"RETARD: {user.nom} a pointé {retard_arrivee}min après l'heure prévue sur {site.nom}")
+
+    # ── Contrôle d'intervalle entre rondes successives ──
+    # On compare avec le dernier pointage « ronde » du même agent sur le même site :
+    #   • trop tôt (< délai min)  → refus (l'agent doit patienter) + alerte ;
+    #   • trop tard (> délai max) → pointage accepté mais marqué en retard + alerte.
+    if ronde:
+        derniere = (Pointage.query
+                    .filter(Pointage.agent_id == user.id,
+                            Pointage.site_id == site.id,
+                            Pointage.ronde_id == ronde.id,
+                            Pointage.type == 'ronde')
+                    .order_by(Pointage.timestamp.desc()).first())
+        if derniere is not None:
+            ecoule = (ts_naif - derniere.timestamp).total_seconds() / 60.0
+            if ecoule < ronde.delai_min_minutes:
+                creer_alerte("ronde_intervalle", user.id, site.id,
+                             f"{user.nom} a pointé la ronde « {ronde.nom} » trop tôt "
+                             f"({int(ecoule)}min, minimum {ronde.delai_min_minutes}min) sur {site.nom}")
+                db.session.commit()
+                return jsonify({
+                    "error": (f"Ronde trop précoce : respectez un délai minimal de "
+                              f"{ronde.delai_min_minutes} min entre deux passages."),
+                    "ronde": ronde.to_dict()
+                }), 400
+            if ronde.delai_max_minutes and ecoule > ronde.delai_max_minutes:
+                statut = "retard"
+                retard_minutes = int(ecoule - ronde.delai_max_minutes)
+                creer_alerte("ronde_intervalle", user.id, site.id,
+                             f"{user.nom} a dépassé le délai maximal de la ronde « {ronde.nom} » "
+                             f"({int(ecoule)}min, maximum {ronde.delai_max_minutes}min) sur {site.nom}")
 
     pointage = Pointage(
         id=uuid.uuid4().hex[:16],
         agent_id=user.id, agent_nom=user.nom,
         site_id=site.id, site_nom=site.nom,
         type=type_pointage, statut=statut,
-        timestamp=maintenant.replace(tzinfo=None),
+        timestamp=ts_naif,
         latitude=lat_agent, longitude=lon_agent,
         distance_metres=round(distance, 1),
-        retard_minutes=max(0, retard_minutes) if type_pointage == 'arrivee' else 0,
+        retard_minutes=max(0, retard_minutes),
+        ronde_id=ronde.id if ronde else None,
+        ronde_nom=ronde.nom if ronde else None,
+        photo_data=photo_clean,
     )
     db.session.add(pointage)
     db.session.commit()
@@ -483,7 +691,8 @@ def enregistrer_pointage():
         "success": True,
         "pointage": pointage.to_dict(),
         "gps": gps_info,
-        "message": f"Pointage enregistré — {site.nom}"
+        "message": (f"Ronde « {ronde.nom} » enregistrée — {site.nom}"
+                    if ronde else f"Pointage enregistré — {site.nom}")
     })
 
 @app.route('/api/pointages', methods=['GET'])
@@ -651,6 +860,24 @@ def _build_qr_png(site, box_size=10):
     buf.seek(0)
     return buf
 
+def _build_ronde_qr_png(ronde, box_size=10):
+    """Génère le PNG du QR Code d'une ronde et retourne un BytesIO.
+
+    Le QR encode le jeton de la ronde : c'est ce jeton (et non l'id) qui est
+    résolu côté /api/pointage pour activer le contrôle d'intervalle."""
+    import qrcode, io
+    payload = json.dumps({"site_id": ronde.site_id, "ronde_token": ronde.token,
+                          "nom": ronde.nom, "v": "1"})
+    qr = qrcode.QRCode(version=1, box_size=box_size, border=4,
+                       error_correction=qrcode.constants.ERROR_CORRECT_H)
+    qr.add_data(payload)
+    qr.make(fit=True)
+    img = qr.make_image(fill_color="#1a3a6b", back_color="white")
+    buf = io.BytesIO()
+    img.save(buf, format='PNG')
+    buf.seek(0)
+    return buf
+
 def _build_affiche_pdf(site):
     """Génère l'affiche A4 PDF du site et retourne un BytesIO."""
     import io
@@ -730,6 +957,31 @@ def gen_qrcode(site_id):
     return send_file(_build_qr_png(site), mimetype='image/png',
                      download_name=f'QR_{site_id}.png')
 
+@app.route('/api/rondes/<ronde_id>/qrcode', methods=['GET'])
+@auth_required
+def gen_ronde_qrcode(ronde_id):
+    ronde = db.session.get(Ronde, ronde_id)
+    if not ronde:
+        return jsonify({"error": "Ronde introuvable"}), 404
+    return send_file(_build_ronde_qr_png(ronde), mimetype='image/png',
+                     download_name=f'QR_{ronde_id}.png')
+
+@app.route('/api/pointages/<pointage_id>/photo', methods=['GET'])
+@auth_required
+def get_pointage_photo(pointage_id):
+    """Sert la photo de preuve d'un pointage. Un agent ne peut voir que ses
+    propres preuves ; le superviseur voit tout."""
+    p = db.session.get(Pointage, pointage_id)
+    if not p or not p.photo_data:
+        return jsonify({"error": "Preuve introuvable"}), 404
+    if g.user.role == 'agent' and p.agent_id != g.user.id:
+        return jsonify({"error": "Accès refusé"}), 403
+    raw, mime = _decode_data_url(p.photo_data)
+    if raw is None:
+        return jsonify({"error": "Preuve illisible"}), 404
+    return send_file(io.BytesIO(raw), mimetype=mime or 'image/jpeg',
+                     download_name=f'preuve_{pointage_id}.jpg')
+
 @app.route('/api/sites/<site_id>/affiche-pdf', methods=['GET'])
 @auth_required
 def gen_affiche_pdf(site_id):
@@ -765,6 +1017,26 @@ def download_signed_affiche(token):
                      as_attachment=True, download_name=f'Affiche_QR_{site.id}.pdf')
 
 # ─────────────── INITIALISATION / MIGRATION ───────────────
+
+def _migrate_schema():
+    """Ajoute les colonnes rondes/photo aux bases SQLite existantes.
+
+    `create_all()` crée les tables manquantes mais n'altère jamais une table
+    déjà présente : on ajoute donc à la main les colonnes récentes de `pointages`
+    si elles manquent (ALTER TABLE ADD COLUMN est sûr et idempotent ici)."""
+    insp = sqla_inspect(db.engine)
+    if 'pointages' not in insp.get_table_names():
+        return
+    existing = {c['name'] for c in insp.get_columns('pointages')}
+    ajouts = {
+        'ronde_id': "ALTER TABLE pointages ADD COLUMN ronde_id VARCHAR(32)",
+        'ronde_nom': "ALTER TABLE pointages ADD COLUMN ronde_nom VARCHAR(120)",
+        'photo_data': "ALTER TABLE pointages ADD COLUMN photo_data TEXT",
+    }
+    with db.engine.begin() as conn:
+        for col, ddl in ajouts.items():
+            if col not in existing:
+                conn.execute(text(ddl))
 
 def _init_demo_data():
     """Crée le superviseur de démo et des agents si la base est vide."""
@@ -932,6 +1204,7 @@ def _security_headers(resp):
 
 with app.app_context():
     db.create_all()
+    _migrate_schema()
     _migrate_from_json()
     _init_demo_data()
 

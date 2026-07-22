@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Artefacts locaux
+*.zip
+
+# Base SQLite de développement (données de démo régénérées au démarrage)
+data/*.db
